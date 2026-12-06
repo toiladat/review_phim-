@@ -38,24 +38,25 @@ flowchart TD
     B --> D["Bước 3: Quét Whisper trên khoảng trống SRT > 40s (asr.py)"]
     B --> E["Bước 4: Tách cú máy đa luồng 8 nhân (shots.py)"]
     B --> G["Bước 5: Ảnh tổng quan cảnh (contact_sheets.py)"]
-    C --> H["Bước 6: AI đọc thoại + xem ảnh → viết INTRO_DUB (30s) + BEATS (112–120 beat) trong script_beats.py"]
+    C --> H["Bước 6: AI đọc thoại + xem ảnh → viết INTRO_DUB (30s) + BEATS + # @ev trong script_beats.py"]
     D --> H
     G --> H
-    H --> I["Bước 7: assemble.py make_srt → Lồng tiếng qua MCP dgt-auto-tts (giọng viet_rv_v3_dt6fwnxQ, speed=1.0)"]
+    H --> V["Bước 6b (Bắt buộc): verify_anchors.py check (chống chia đều, xác thực trích thoại # @ev trong SRT/ASR)"]
+    V --> I["Bước 7: assemble.py make_srt → Lồng tiếng bằng Model Local VieNeu-TTS-v3-Turbo (giọng Ngọc Huyền, tools/run_vieneu_tts.py)"]
     E --> J["Bước 8: Lọc cảnh có chữ overlay (overlay_text.py)"]
-    I --> K["Bước 9: assemble.py audio → plan → beats → final"]
+    I --> K["Bước 9: assemble.py audio → plan → audit → beats → final"]
     J --> K
     C --> K
-    K --> L["Bước 10: QA (qa_tts.py, qa_sheet.py) + SEO (youtube_seo.txt) + Dọn rác"]
+    K --> L["Bước 10: QA (qa_tts.py, qa_sheet.py, audit_report.txt) + SEO (youtube_seo.txt) + Dọn rác"]
     L --> M["output/review_vi.mp4 + review_vi.srt + kich_ban_review.txt + youtube_seo.txt"]
 ```
 
 Ý tưởng cốt lõi: **Mở màn 30s Thoại gốc Cao trào (Cold Open Dubbing, không spoil kết cục) + Review Người Kể Chuyện (Audio-first)**.
 1. Mở đầu bằng **~28–35 giây (`INTRO_DUB`)** cắt trực tiếp phân cảnh cay nghiệt/kịch tính nhất phim (gồm `12–16` câu thoại ngắn `4–15` âm tiết, mỗi câu là 1 file voice riêng biệt kèm khoảng nghỉ tự nhiên `post_pause_sec` `0.20–0.60s`), dừng ngay ở đỉnh điểm Cliffhanger + `0.55s` Freeze Frame chuyển cảnh.
 2. Phần thân kịch bản chia thành **112–120 beat (`BEATS`, ~7.000–7.600 âm tiết)** theo ngôi thứ ba Người Kể Chuyện, mỗi beat dài `50–65` âm tiết (`4–5` vế ngắn ngăn cách bởi `3–4` dấu phẩy) và gắn **cửa sổ thời gian nguồn** bám sát hành động (`trung vị 40–50 giây`, không quá `85–90 giây`).
-3. Lồng tiếng từng câu ngắn của `INTRO_DUB` và **từng vế câu tách theo dấu phẩy** của `BEATS` (`split_clauses=True`, trung bình ~12–18 chữ/vế) bằng giọng chuẩn `viet_rv_v3_dt6fwnxQ` ở tốc độ tự nhiên `speed = 1.0` (`speech-02-hd`) → giọng đọc rõ chữ, nhịp thở tự nhiên và biết **chính xác thời lượng từng vế câu**.
+3. Lồng tiếng từng câu ngắn của `INTRO_DUB` và **từng vế câu tách theo dấu phẩy** của `BEATS` (`split_clauses=True`, trung bình ~12–16 chữ/vế) bằng **Model Local `VieNeu-TTS-v3-Turbo`** (`D:\final_I2V\TTS_venu`, giọng preset chuẩn **`Ngọc Huyền`** 48kHz chạy qua `tools/run_vieneu_tts.py`; hoặc tùy chọn dự phòng qua MCP `dgt-auto-tts` giọng `viet_rv_v3_dt6fwnxQ`) → giọng đọc rõ chữ, nhịp thở tự nhiên, biết **chính xác thời lượng từng vế câu**, và giữ ánh xạ 1–1 từ mỗi vế câu sang đúng 1 block phụ đề trong `output/review_vi.srt` (không bị cắt ngang chữ).
 4. Trong cửa sổ thời gian của mỗi beat, chọn các cú máy sạch, rải đều, tổng thời lượng **khớp đúng** thời lượng giọng đọc + `PAUSE = 0.14s` mà không bị làm chậm (`slow: []`).
-5. Ghép `INTRO_DUB` + `0.55s` Freeze Frame + `BEATS`, áp dụng tốc độ xuất chuẩn **`EXPORT_SPEED = 1.10` (`1.1x`)** đồng bộ cho cả hình (`setpts=PTS/1.10`), tiếng (`atempo=1.10`) và phụ đề rời `.srt`, chuẩn hóa âm lượng `-15 LUFS`.
+5. Ghép `INTRO_DUB` + `0.55s` Freeze Frame + `BEATS`, áp dụng tốc độ xuất chuẩn **`EXPORT_SPEED = 1.10` (`1.1x`)** đồng bộ cho cả hình (`setpts=PTS/1.10`), tiếng (`rubberband=tempo=1.10:pitch=1.0:formant=preserved`) và phụ đề rời `.srt`, lọc trầm `highpass=f=60` + chuẩn hóa tuyến tính không nén động lực về `-15.5 LUFS` + `alimiter=-1.5dB`.
 
 ---
 
@@ -68,18 +69,20 @@ review_tool/
 │   └── 1.srt                 # Phụ đề Trung gốc (hoặc bất kỳ tên *.srt nào trong input/)
 ├── AGENTS.md                 # Quy tắc tự động nạp (Auto-loaded Workspace Rules) cho AI Agent
 ├── README.md                 # Tài liệu chi tiết này
-├── tools/                    # (Tùy chọn trên Windows) Chứa ffmpeg.exe; trên macOS tự dùng ffmpeg hệ thống / imageio-ffmpeg
-├── pipeline/                 # Toàn bộ code Core (tự động nhận diện input/*.mp4 & input/*.srt)
+├── tools/                    # Công cụ phụ trợ: ffmpeg.exe, run_vieneu_tts.py (Local VI), run_edge_tts.py (ES), run_dgt_tts.py
+├── pipeline/                 # Toàn bộ code Core (tự động nhận diện input/*.mp4 & input/*.srt, hỗ trợ --lang vi|es)
 │   ├── condense_srt.py       # B2: rút gọn SRT thành khối thoại có mốc thời gian
 │   ├── asr.py                # B3: Whisper large-v3 quét các khoảng trống SRT > 40s (CUDA / CPU auto)
 │   ├── shots.py              # B4: tách cú máy đa luồng 8 nhân (ProcessPoolExecutor)
 │   ├── detect_subband.py     # B5a: thống kê vị trí phụ đề Trung in cứng & khung hình 9:16 / 16:9
 │   ├── contact_sheets.py     # B5b: xuất ~22 ảnh lưới tổng quan để AI xem phim
-│   ├── script_beats.py       # B6: KỊCH BẢN gồm INTRO_DUB (~30s mở màn) + BEATS (112–120 beat Review)
+│   ├── script_beats.py       # B6: KỊCH BẢN TIẾNG VIỆT gồm INTRO_DUB + BEATS + dẫn chứng `# @ev`
+│   ├── script_beats_es.py    # B6 (Song song): KỊCH BẢN TIẾNG TÂY BAN NHA (dùng chung mốc `# @ev`)
+│   ├── verify_anchors.py     # B6b/B9: Cổng kiểm tra bắt buộc chống lệch cảnh (`--lang vi|es`) & `audit`
 │   ├── overlay_text.py       # B8: đánh dấu cú máy có chữ overlay (tên nhân vật, "未完待续")
-│   ├── assemble.py           # B9: dựng video (make_srt / audio / plan / beats / final)
-│   ├── qa_tts.py             # B10: chuyển giọng đọc ngược thành chữ để soát lỗi phát âm
-│   ├── qa_sheet.py           # B10: ảnh lưới 1 khung/beat từ video thành phẩm (tự cộng độ lệch intro_dur)
+│   ├── assemble.py           # B9: dựng video (`--lang vi|es`, check / make_srt / audio / plan / audit / beats / final)
+│   ├── qa_tts.py             # B10: chuyển giọng đọc ngược thành chữ để soát lỗi phát âm (`--lang vi|es`)
+│   ├── qa_sheet.py           # B10: ảnh lưới 1 khung/beat từ video thành phẩm (`--lang vi|es`)
 │   └── make_thumbnails.py    # B11: (Tùy chọn) thiết kế 3 mẫu Thumbnail YouTube/Shorts chuẩn UTF-8
 ├── work/                     # File trung gian (tự tạo khi chạy, BẮT BUỘC xóa sạch sau khi xong)
 │   ├── srt_condensed.txt/.json
@@ -87,7 +90,7 @@ review_tool/
 │   ├── shots.json, shot_flags.json, subbands.json, video_meta.json
 │   ├── sheets/               # Ảnh lưới tổng quan phim gốc
 │   ├── tts/narration.srt     # File nạp vào app TTS (M câu INTRO_DUB + N câu BEATS)
-│   ├── tts/narration/        # 1.mp3 … (M+N).mp3 do app TTS sinh ra
+│   ├── tts/narration/        # 1.wav … (M+N).wav (lossless 48kHz PCM_16 từ VieNeu-TTS) hoặc .mp3 (Edge-TTS ES)
 │   ├── aud/                  # intro_001.wav … & 001.wav … (đã cắt khoảng lặng đầu/cuối)
 │   ├── beats/                # intro_blk_*.mp4, intro_freeze.mp4, 001.mp4 … + .sig (cache)
 │   ├── band_mask_2d.png      # Mặt nạ 2D viền mềm che vừa khít từng câu sub Trung (khi BLUR_SUBS=True)
@@ -120,7 +123,8 @@ review_tool/
 | `scenedetect` 0.7 | Tách cú máy đa luồng (`shots.py`) | |
 | `opencv-python`, `numpy`, `Pillow` | Đọc khung hình, ảnh lưới, phát hiện chữ, tạo mặt nạ | |
 | `ffmpeg` / `imageio-ffmpeg` | Cắt ghép video/audio và xử lý filter | Tự động dò `tools/ffmpeg.exe` -> `imageio_ffmpeg` -> `ffmpeg` trong PATH hệ thống |
-| App **DgtAutoTTSMM** + MCP `dgt-auto-tts` | Lồng tiếng Việt (MiniMax, giọng clone) | Giọng chuẩn `viet_rv_v3_dt6fwnxQ` (`tools/voice_sample_v3.mp3`), model `speech-02-hd`, `speed = 1.0` |
+| **Model Local `VieNeu-TTS-v3-Turbo`** (`D:\final_I2V\TTS_venu`) | Lồng tiếng Việt Local 100% Offline (Khuyên dùng) | Giọng preset chuẩn **`Ngọc Huyền`** (48kHz), chạy đa luồng qua `tools/run_vieneu_tts.py` bằng `D:\final_I2V\TTS_venu\.venv\Scripts\python.exe` |
+| App **DgtAutoTTSMM** + MCP `dgt-auto-tts` *(Tùy chọn dự phòng)* | Lồng tiếng Việt qua API MiniMax (khi không dùng model local) | Giọng `viet_rv_v3_dt6fwnxQ` (`tools/voice_sample_v3.mp3`), model `speech-02-hd`, `speed = 1.0` |
 
 Cài thư viện Python:
 
@@ -242,26 +246,38 @@ Lược bỏ: các đoạn tóm tắt lặp lại đầu mỗi tập, thoại ph
 TITLE = "TIỆM ĂN THÔNG THIÊN GIÚP PHẾ THÁI TỬ ĐOẠT LẠI NGAI VÀNG"
 
 # Phần 1: ~30 giây Mở màn Lồng tiếng Thoại gốc Cay nghiệt / Gay cấn (TUYỆT ĐỐI KHÔNG SPOIL KẾT QUẢ)
-# Mỗi dòng = 1 file voice độc lập (4–15 âm tiết, dài 0.8–3.0s), tuyệt đối KHÔNG gộp thành 1 câu dài ngoằng!
-# Định dạng: (block_id, "h:mm:ss.s", sfx_lead_sec, post_pause_sec, "Câu thoại ngắn")
+# Mỗi dòng = 1 file voice độc lập (4–15 âm tiết, dài 0.8–3.0s), mỗi block_id tối đa 1–2 câu liền nhau, BẮT BUỘC kèm `# @ev`!
+# Định dạng: (block_id, "h:mm:ss.s", sfx_lead_sec, post_pause_sec, "Câu thoại ngắn"),  # @ev h:mm:ss <trích thoại gốc Trung>
 INTRO_DUB = [
-    ("blk1", "00:17:18.00", 0.00, 0.25, "Hoàng hậu nương nương có ý chỉ,"),
-    ("blk1", "00:17:18.00", 0.00, 0.35, "ban cho Phế Thái tử một bình rượu độc."),
-    ("blk1", "00:17:18.00", 0.00, 0.28, "Lưu công công, bổn cung có thể uống chén rượu này,"),
-    ("blk1", "00:17:18.00", 0.00, 0.45, "nhưng xin hãy tha mạng cho năm mươi sáu người già yếu trong viện."),
-    ("blk2", "00:18:22.00", 0.00, 0.28, "Đợi Phế Thái tử tắt thở xong,"),
-    ("blk2", "00:18:22.00", 0.00, 0.38, "lập tức châm lửa thiêu rụi toàn bộ Hàn Ngô Viện,"),
+    ("blk1", "00:17:18.00", 0.00, 0.25, "Hoàng hậu nương nương có ý chỉ,"),  # @ev 0:17:18 皇后娘娘有旨
+    ("blk1", "00:17:18.00", 0.00, 0.35, "ban cho Phế Thái tử một bình rượu độc."),  # @ev 0:17:20 赐废太子毒酒
+    ("blk2", "00:17:26.00", 0.00, 0.28, "Lưu công công, bổn cung có thể uống chén rượu này,"),  # @ev 0:17:26 刘公公这杯酒本宫喝
+    ("blk2", "00:17:26.00", 0.00, 0.45, "nhưng xin hãy tha mạng cho năm mươi sáu người già yếu trong viện."),  # @ev 0:17:29 放过院里五十六口人
+    ("blk3", "00:18:22.00", 0.00, 0.28, "Đợi Phế Thái tử tắt thở xong,"),  # @ev 0:18:22 等废太子断气
+    ("blk3", "00:18:22.00", 0.00, 0.38, "lập tức châm lửa thiêu rụi toàn bộ Hàn Ngô Viện,"),  # @ev 0:18:25 放火烧了寒梧院
     ...
 ]
 
 # Phần 2: Các Beat Review theo Phong cách Người Kể Chuyện (Ngôi thứ ba, 112–120 beat, ~7.000–7.600 âm tiết)
+# Mọi beat BẮT BUỘC gắn `# @ev h:mm:ss <trích >=2 chữ Hán thật trong SRT/ASR>` (hoặc `[visual] mô tả cảnh trên sheet_XXXX.jpg`)
 BEATS = [
     # Beat 1–2: Cầu nối Mở Vòng Lặp Tò Mò (Không Spoil Kết Cục) ngay sau 0.55s Freeze Frame chuyển cảnh
-    ("0:20:00-0:20:45", "Giữa lãnh cung Hàn Ngô Viện ngập tràn sát khí trong đêm Đông giá rét, vị Phế Thái tử..."),
-    ("0:01:40-0:02:25", "Đám nô tài ngạo mạn của Hoàng hậu có nằm mơ cũng chẳng ngờ rằng, phía sau bức bình phong..."),
+    ("0:20:00-0:20:45", "Giữa lãnh cung Hàn Ngô Viện ngập tràn sát khí trong đêm Đông giá rét, vị Phế Thái tử..."),  # @ev 0:20:12 寒梧院
+    ("0:01:40-0:02:25", "Đám nô tài ngạo mạn của Hoàng hậu có nằm mơ cũng chẳng ngờ rằng, phía sau bức bình phong..."),  # @ev 0:01:55 屏风后面
     ...
 ]
 ```
+
+**6.2b. Kiểm tra bắt buộc chống lệch cảnh (`verify_anchors.py`):**
+
+```bash
+python pipeline/verify_anchors.py check              # BẮT BUỘC đạt 0 errors trước khi làm TTS
+python pipeline/verify_anchors.py suggest 25         # Dò mốc SRT khớp tên riêng/thuật ngữ Hán-Việt cho beat 25
+python pipeline/verify_anchors.py grep 离婚协议       # Tìm nhanh câu thoại gốc trong SRT/ASR
+python pipeline/verify_anchors.py srt 0:10:00 0:11:00 # Xem toàn bộ SRT/ASR trong khoảng thời gian
+```
+
+`verify_anchors.py check` kiểm tra đồng thời: (1) 0 ký tự cấm & độ dài vế câu, (2) **chống chia đều cửa sổ máy móc** (`step_stdev < 5s` / trùng độ rộng), (3) độ rộng `≤ 90s` & chồng lấn `≤ 20s`, (4) **xác thực trích dẫn chữ Hán `# @ev` có thật trong `input/*.srt` / `work/asr.json` đúng tại mốc đó**, (5) đối chiếu Hán-Việt toàn phim bắt dấu hiệu trôi cảnh, và (6) kiểm tra đủ cảnh sạch không bị slow-motion. Cổng này chạy tự động bên trong `assemble.py make_srt` và `assemble.py plan` (`REQUIRE_ANCHOR_CHECK = True`) nên không thể xuất video lệch cảnh.
 
 - **Quy tắc `INTRO_DUB` (~30s Mở màn Thoại gốc – Cấm Spoil Kết Cục):**
   - Chọn phân cảnh **cay nghiệt, ức chế tột độ** (bị sỉ nhục, bị phản bội phũ phàng, bị vu oan giá họa, bị bức tử...) hoặc phân cảnh **gay cấn đang bỏ lửng trước khi lật kèo**. **TUYỆT ĐỐI KHÔNG** lấy cảnh kết quả cuối phim (khi phản diện đã bị trừng phạt phá sản hay lộ diện thân phận giải quyết xong xuôi) đưa lên 30s đầu.
@@ -282,29 +298,25 @@ BEATS = [
 | Hồi 2–8 | Beat 25–105 | Các nấc thang xung đột, phản kích và lật mở sự thật | |
 | Hồi cuối + Kết | Beat 106–120 | Cao trào báo ứng, đại đoàn viên và thông điệp khép lại | Tổng video ~24–27 phút |
 
-### Bước 7 – Lồng tiếng qua MCP `dgt-auto-tts`
+### Bước 7 – Lồng tiếng bằng Model Local `VieNeu-TTS-v3-Turbo` (Giọng `Ngọc Huyền` – Khuyên dùng) hoặc MCP `dgt-auto-tts`
 
-Tạo file `work/tts/narration.srt` gồm toàn bộ `INTRO_DUB` (`1 .. M`) nối tiếp `BEATS` (`M+1 .. M+N`):
+1. Tạo file `work/tts/narration.srt` gồm toàn bộ các câu ngắn `INTRO_DUB` (`1 .. M`) nối tiếp với **các vế câu tách theo dấu phẩy** của `BEATS` (`M+1 .. M+K`, `split_clauses=True`, ~450–500 dòng) kèm bảng ánh xạ `work/tts/beat_clause_map.json`:
 
-```bash
+```powershell
 python pipeline/assemble.py make_srt
 ```
 
-Luồng gọi MCP:
+2. **Chạy lồng tiếng bằng Model Local `VieNeu-TTS-v3-Turbo` (`D:\final_I2V\TTS_venu`) với giọng `Ngọc Huyền` (Khuyên dùng – 100% Offline, 48kHz, Không giới hạn API):**
 
-```
-get_status            → kiểm tra đăng nhập, giọng đang chọn
-list_voices / select_voice → giọng chuẩn "viet_rv_v3_dt6fwnxQ" (nếu máy mới chưa có thì clone từ tools/voice_sample_v3.mp3)
-set_tts_settings      → change_speed=false, speed=1.0, model="speech-02-hd" (giữ nguyên tốc độ tự nhiên 1.0)
-load_input            → work/tts/narration.srt   (gồm M câu ngắn INTRO_DUB + N câu BEATS)
-start_tts             → allow_long_lines=true, merge_short_lines=false
-get_status / get_progress → chờ done = len(INTRO_DUB) + len(BEATS)
+```powershell
+& "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6
 ```
 
-- File `narration.srt` được tạo tự động bằng `python pipeline/assemble.py make_srt`: mỗi câu thoại ngắn trong `INTRO_DUB` và mỗi beat trong `BEATS` là **một entry SRT riêng** để app tạo một file voice mới độc lập cho từng câu (`1.mp3 … (M+N).mp3`).
+- Script `tools/run_vieneu_tts.py` tự động xóa sạch file cũ trong `work/tts/narration/`, khởi tạo 4 tiến trình ONNX `fp32` chạy song song (`HF_HUB_OFFLINE=1`, sử dụng model `VieNeu-TTS-v3-Turbo` đã lưu trong cache máy) với giọng preset **`Ngọc Huyền`** (48kHz), và xuất thẳng **WAV lossless 48 kHz `PCM_16`** (`work/tts/narration/1.wav … (M+K).wav`) chỉ trong ~4–5 phút mà không bao giờ bị lỗi mạng, giới hạn `Retry: 25` hay suy hao nén MP3 bitrate thấp.
+- *(Tùy chọn dự phòng qua MCP `dgt-auto-tts`)*: Nếu muốn dùng `DgtAutoTTSMM`, chạy `python -u tools/run_dgt_tts.py` (giọng `viet_rv_v3_dt6fwnxQ`, `speed=1.0`, `model="speech-02-hd"`, `allow_long_lines=True`, `merge_short_lines=False`).
 
 > [!WARNING]
-> **Không nạp file `.txt`**: app tự gộp nhiều dòng thành một khối làm mất ánh xạ 1 câu = 1 file. Bắt buộc dùng `python pipeline/assemble.py make_srt` để xuất `.srt` chuẩn gồm đúng `len(INTRO_DUB) + len(BEATS)` mục.
+> **Không nạp file `.txt`**: bắt buộc dùng `python pipeline/assemble.py make_srt` để xuất `work/tts/narration.srt` chuẩn gồm đúng `M` câu `INTRO_DUB` + `K` vế câu `BEATS`, đảm bảo ánh xạ 1 vế câu = 1 file voice = 1 block phụ đề trong `output/review_vi.srt` (không bị cắt ngang chữ ở giữa cụm từ).
 
 ### Bước 8 – Lọc cảnh có chữ overlay (`overlay_text.py`)
 
@@ -321,18 +333,21 @@ python -u pipeline/overlay_text.py 2.5 409 10   # chế độ thử: in điểm 
 ### Bước 9 – Dựng video (`assemble.py`)
 
 ```bash
-python pipeline/assemble.py make_srt              # tạo work/tts/narration.srt (INTRO_DUB + BEATS)
-python -u pipeline/assemble.py audio plan         # xử lý audio + lập kế hoạch cắt hình
-python -u pipeline/assemble.py beats final        # render các beat + ghép video thành phẩm
+python pipeline/verify_anchors.py check             # BẮT BUỘC đạt 0 errors trước khi chạy TTS
+python pipeline/assemble.py make_srt                # tự chạy verify_anchors + tạo work/tts/narration.srt
+python -u pipeline/assemble.py audio plan audit     # xử lý audio + lập kế hoạch cắt hình + đối chiếu SRT (`work/audit_report.txt`)
+python -u pipeline/assemble.py beats final          # render các beat + ghép video thành phẩm
 ```
 
 | Giai đoạn | Làm gì | Đầu ra |
 |---|---|---|
-| `make_srt` | Xuất toàn bộ `INTRO_DUB` (`1..M`) nối tiếp **các vế câu tách theo dấu phẩy** của `BEATS` (`M+1..M+K`, `split_clauses=True`, ~450–500 dòng) ra file SRT chuẩn kèm bảng ánh xạ `beat_clause_map.json` để nạp vào MCP TTS | `work/tts/narration.srt`, `work/tts/beat_clause_map.json` |
-| `audio` | Đọc từng file `.mp3`, **chỉ cắt khoảng lặng đầu/cuối bằng `silenceremove` (`-46 dB`)**, nối các vế trong cùng 1 beat với nhịp nghỉ dấu phẩy `0.08s` thành `work/aud/NNN.wav` 48 kHz mono (**CẤM** nén khoảng nghỉ bên trong vế, **CẤM** đổi tốc độ `atempo` từng beat) | `work/aud/intro_NNN.wav`, `work/aud/NNN.wav`, `intro_audio.json`, `beats_audio.json` |
-| `plan` | Với mỗi beat: thời lượng = giọng đọc + **0,14 giây nghỉ (`PAUSE = 0.14`)**, làm tròn theo số khung hình; tính `intro_dur` lưu vào `work/intro_meta.json`, ghi `start_sec`/`end_sec` và chọn các đoạn hình trong cửa sổ nguồn | `work/plan.json`, `work/intro_meta.json` |
+| `check` | Chạy `verify_anchors.py check` kiểm tra 0 ký tự cấm, chống chia đều cửa sổ máy móc, xác thực `# @ev` với SRT/ASR gốc và kiểm tra đủ cảnh sạch | Báo cáo terminal (`exit 1` nếu có lỗi) |
+| `make_srt` | Tự động chạy cổng kiểm tra `verify_anchors.py`, sau đó xuất toàn bộ `INTRO_DUB` (`1..M`) nối tiếp **các vế câu tách theo dấu phẩy** của `BEATS` (`M+1..M+K`, `split_clauses=True`, ~450–500 dòng) kèm bảng ánh xạ `beat_clause_map.json` | `work/tts/narration.srt`, `work/tts/beat_clause_map.json` |
+| `audio` | Ưu tiên đọc `.wav` lossless 48kHz (hoặc `.mp3` cho Edge-TTS `--lang es`), **chỉ cắt khoảng lặng đầu/cuối bằng `silenceremove` (`-46 dB`)**, nối các vế trong cùng 1 beat với nhịp nghỉ dấu phẩy `0.08s` thành `work/aud/NNN.wav` 48 kHz mono (**CẤM** nén khoảng nghỉ bên trong vế, **CẤM** đổi tốc độ từng beat) | `work/aud/intro_NNN.wav`, `work/aud/NNN.wav`, `intro_audio.json`, `beats_audio.json` |
+| `plan` | Tự động chạy lại cổng kiểm tra `verify_anchors.py`; với mỗi beat: thời lượng = giọng đọc + **0,14 giây nghỉ (`PAUSE = 0.14`)**, dùng `choose_for_windows()` đảm bảo lấy đầy đủ hình từ mọi cửa sổ con `"a-b,c-d"` theo đúng thứ tự thời gian; tính `intro_dur`, ghi `start_sec`/`end_sec` (đã cộng `intro_dur` và chia `EXPORT_SPEED`) | `work/plan.json`, `work/intro_meta.json` |
+| `audit` | Chạy `verify_anchors.py audit`: đối chiếu từng đoạn hình thực tế `segs` trong `work/plan.json` với thoại SRT gốc và `work/sheets/` | `work/audit_report.txt` |
 | `beats` | Render mỗi beat thành 1 file mp4 (3 luồng song song, mã hóa phần cứng `h264_nvenc` trên Windows hoặc `h264_videotoolbox` trên macOS): cắt các đoạn, phóng 1,05×, tùy chọn làm mờ hộp phụ đề Trung 2D (`BLUR_SUBS`), tắt tiếng gốc (`ORIG_VOL = 0.0`, `-an`), khóa đúng số khung hình | `work/beats/NNN.mp4` + `.sig` |
-| `final` | Render `INTRO_DUB` (~30s + `0.55s` Freeze Frame chuyển cảnh) → ghép với toàn bộ các beat (`concat`) → dựng track âm thanh khớp từng mẫu (giữ `sfx_lead_sec` + `post_pause_sec` ở Intro và `PAUSE = 0.14s` ở Review) → xuất phụ đề rời `.srt` (mặc định `BURN_SUBS = False`) + chuẩn hóa âm lượng `-15 LUFS` | `output/review_vi.mp4`, `output/review_vi.srt`, `output/kich_ban_review.txt` |
+| `final` | Render `INTRO_DUB` (~30s + `0.55s` Freeze Frame chuyển cảnh) → ghép với toàn bộ các beat (`concat`) → dựng track âm thanh khớp từng mẫu (tắt hẳn âm nền gốc khi `ORIG_VOL = 0.0`) → xuất phụ đề rời `.srt` và áp tốc độ `EXPORT_SPEED = 1.10` bằng **`rubberband` (giữ formant)** + `highpass=f=60` + chuẩn hóa tuyến tính `-15.5 LUFS` + `alimiter=-1.5dB` (không dùng `atempo` / `acompressor` gây rè) | `output/review_vi.mp4`, `output/review_vi.srt`, `output/kich_ban_review.txt` |
 
 **Cơ chế cache:** mỗi `NNN.mp4` có file `NNN.mp4.sig` lưu "chữ ký" (danh sách đoạn cắt + tham số). Chạy lại chỉ render những beat có thay đổi → sửa vài beat chỉ mất ~15–30 giây.
 
@@ -490,11 +505,11 @@ scale 1134x2016 (phóng 1,05x) → crop 1080x1920 chính giữa → fps 29.97 �
 - Mặc định **`BURN_SUBS = False`** (không in đè phụ đề tiếng Việt và không chèn tiêu đề lên video để giữ khung hình sạch tuyệt đối, phục vụ hậu kỳ/đăng tải linh hoạt; file phụ đề rời vẫn được xuất ra `output/review_vi.srt` và `work/subs_vi.ass`).
 - Nếu muốn in cứng phụ đề tiếng Việt lên hình, chỉ cần đổi `BURN_SUBS = True` trong `assemble.py` rồi chạy `python pipeline/assemble.py final` (chỉ mất ~1 phút).
 
-### 7.3. Âm thanh (`stage_audio` & `ORIG_VOL`)
+### 7.3. Âm thanh (`stage_audio`, `stage_final` & `ORIG_VOL`)
 
-- **Xử lý giọng đọc đơn giản, tự nhiên:** chỉ cắt khoảng lặng đầu/cuối mỗi file TTS bằng `silenceremove` (`-48 dB`), ghép các câu thoại ngắn trong `INTRO_DUB` theo đúng khoảng nghỉ tự nhiên `post_pause_sec` (`0.20s – 0.60s`), và ghép các beat trong `BEATS` cách nhau `PAUSE = 0.14s` bằng Python thuần (`wave`, chính xác tới từng mẫu âm thanh 48 kHz). **Tuyệt đối không** nén khoảng nghỉ bên trong câu và **không** đổi tốc độ từng beat (`atempo`).
-- **Âm gốc của phim**: mặc định **`ORIG_VOL = 0.0`** (tắt hoàn toàn tiếng gốc của video ở phần thân Review, chỉ giữ 100% giọng đọc lồng tiếng Việt qua `acompressor` + `loudnorm` I = −15 LUFS, TP = −1,5 dB; riêng ở phần 30s mở màn `INTRO_DUB`, có thể giữ lại các tiếng động hiện trường đắt giá như tiếng tát, tiếng đập vỡ đồ qua tham số `sfx_lead_sec`).
-- Mã hóa phần cứng tự động: H.264 NVENC (`h264_nvenc` trên Windows) hoặc VideoToolbox (`h264_videotoolbox` trên macOS), AAC 192 kbps, `+faststart`.
+- **Xử lý giọng đọc sạch tuyệt đối (Lossless WAV + `rubberband`, không rè):** `tools/run_vieneu_tts.py` xuất thẳng **WAV lossless 48 kHz `PCM_16`** (`{idx}.wav`, tuyệt đối không nén trung gian MP3 bitrate thấp). `stage_audio` chỉ cắt khoảng lặng đầu/cuối bằng `silenceremove` (`-46 dB`), ghép các câu thoại ngắn trong `INTRO_DUB` theo đúng khoảng nghỉ tự nhiên `post_pause_sec` (`0.20s – 0.60s`), và ghép các beat trong `BEATS` cách nhau `PAUSE = 0.14s` bằng Python thuần (`wave`, chính xác tới từng mẫu âm thanh 48 kHz). **Tuyệt đối không** nén khoảng nghỉ bên trong câu và **không** đổi tốc độ từng beat.
+- **Âm gốc của phim & chuỗi mastering sạch:** mặc định **`ORIG_VOL = 0.0`** (tắt hoàn toàn tiếng gốc ở cả `INTRO_DUB` lẫn phần thân Review). Khi xuất `EXPORT_SPEED = 1.10`, `stage_final` dùng bộ kéo tốc độ phòng thu **`rubberband=tempo=1.1000:pitch=1.0:formant=preserved`** kết hợp `highpass=f=60` + khuếch đại tuyến tính cố định về `-15.5 LUFS` (`_measure_linear_gain_db`) + `alimiter=limit=-1.5dB:attack=5:release=50` — **bỏ hẳn `atempo` WSOLA và `acompressor` gắt** để không gây rung rè hay khuếch đại hạt nhiễu codec.
+- Mã hóa phần cứng tự động: H.264 NVENC (`h264_nvenc` trên Windows) hoặc VideoToolbox (`h264_videotoolbox` trên macOS), AAC 192 kbps 48 kHz, `+faststart`.
 
 ---
 
@@ -547,14 +562,14 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
 
 ### Sửa lời bình hoặc câu thoại mở màn
 1. Sửa câu trong `INTRO_DUB` hoặc `BEATS` của `pipeline/script_beats.py`.
-2. Tạo lại `work/tts/narration.srt` bằng lệnh chuẩn (xuất đầy đủ `INTRO_DUB` nối tiếp `BEATS`), nạp lại vào app TTS bằng MCP (`load_input` → `start_tts`):
-   ```bash
+2. Tạo lại `work/tts/narration.srt` và chạy lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` (`tools/run_vieneu_tts.py`):
+   ```powershell
    python pipeline/assemble.py make_srt
+   & "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6
    ```
-   *(Hoặc nếu chỉ sửa 1 câu lẻ: dùng MCP `text_to_speech` cho riêng câu đó rồi chép file mp3 trả về đè lên `work/tts/narration/N.mp3`).*
-3. Chạy lại: `python -u pipeline/assemble.py audio plan beats final`.
+3. Xóa cache `work/aud/*` và `work/beats/*.sig` rồi chạy lại: `python -u pipeline/assemble.py audio plan beats final`.
 
-> Nếu **thêm/bớt câu trong `INTRO_DUB` hoặc `BEATS`**, số thứ tự file mp3 bị xê dịch → bắt buộc xóa `work/tts/narration/*.mp3` và `work/aud/*.wav` rồi lồng tiếng và dựng lại toàn bộ.
+> Nếu **thêm/bớt câu trong `INTRO_DUB` hoặc `BEATS`**, số thứ tự file mp3 bị xê dịch → `tools/run_vieneu_tts.py` đã mặc định xóa sạch `work/tts/narration/*.mp3`, chỉ cần xóa thêm `work/aud/*.wav` rồi dựng lại.
 
 ### Đổi tùy chọn che sub (`BLUR_SUBS`) hoặc in phụ đề (`BURN_SUBS`)
 - Đổi `BLUR_SUBS = True/False` trong `pipeline/assemble.py` rồi chạy `python -u pipeline/assemble.py plan beats final`.
@@ -577,7 +592,22 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
    python -u pipeline/overlay_text.py
    ```
 3. **Viết `pipeline/script_beats.py`** gồm `INTRO_DUB` (~28–35 giây mở màn thoại gốc, `12–16` câu ngắn `4–15` âm tiết, không spoil kết quả) và `BEATS` (`112–120` beat Review Người Kể Chuyện, `~7.000–7.600` âm tiết, mỗi beat `50–65` âm tiết, cửa sổ thời gian trung vị `40–50s`, không vượt quá `85–90s`).
-4. Xuất `python pipeline/assemble.py make_srt` → Lồng tiếng qua MCP (`speed=1.08`, chờ `done == len(INTRO_DUB) + len(BEATS)`) → `python -u pipeline/assemble.py audio plan` (đảm bảo `slow: []`) → `python -u pipeline/assemble.py beats final` → QA (`qa_tts.py`, `qa_sheet.py`) → Xuất `output/youtube_seo.txt` → Dọn rác (`work/`, `pipeline/__pycache__/`, `input/*.mp4`, `input/*.srt`).
+4. Xuất `python pipeline/assemble.py make_srt` → Chạy lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` giọng **`Ngọc Huyền`** (`& "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6`) → `python -u pipeline/assemble.py audio plan audit` (đảm bảo `slow: []`) → `python -u pipeline/assemble.py beats final` → QA (`qa_tts.py`, `qa_sheet.py`) → Xuất `output/youtube_seo.txt` → Dọn rác (`work/`, `pipeline/__pycache__/`, `input/*.mp4`, `input/*.srt`).
+
+### 10.1. Chạy song song thêm bản Tiếng Tây Ban Nha (`--lang es`) trên cùng 1 tập
+1. Dùng chung 100% dữ liệu tiền xử lý ở Bước 2 (`work/shots.json`, `work/shot_flags.json`, `work/video_meta.json`, `work/srt_condensed.json`, `work/asr.json`).
+2. Biên tập `pipeline/script_beats_es.py` theo tiếng Tây Ban Nha Mỹ Latinh ngôi thứ ba (tên nhân vật Pinyin gọn dễ đọc, giữ nguyên mốc cửa sổ & `# @ev`), kiểm duyệt bằng `python pipeline/verify_anchors.py --lang es check`.
+3. Xuất SRT & chạy TTS **`es-MX-DaliaNeural`** (có thể chạy song song ngay lúc bản Việt đang chạy `VieNeu-TTS`):
+   ```powershell
+   python pipeline/assemble.py --lang es make_srt
+   & "C:\Users\Admin\AppData\Local\Programs\Python\Python310\python.exe" "d:\final_I2V\review_tool\tools\run_edge_tts.py" --voice es-MX-DaliaNeural --concurrency 8
+   ```
+4. Dựng video & QA độc lập vào `work/es/` → xuất `output/review_es.mp4`, `output/review_es.srt`, `output/kich_ban_review_es.txt`, `output/youtube_seo_es.txt`:
+   ```powershell
+   python -u pipeline/assemble.py --lang es audio plan audit beats final
+   python -u pipeline/qa_sheet.py --lang es
+   python -u pipeline/qa_tts.py --lang es 1 25 60 95 112
+   ```
 
 ---
 
@@ -591,11 +621,12 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
 | `BEATS` (script_beats) | 112–120 beat, 7.000–7.600 âm tiết | Phần thân Review Người Kể Chuyện (50–65 âm tiết/beat, 4–5 vế, 3–4 dấu phẩy) |
 | Cửa sổ thời gian `spec` | Trung vị 40–50s (28–65s, ≤ 85–90s) | Độ rộng cửa sổ hình mỗi beat; từ Beat 3 trở đi chồng lấn (`overlap`) ≤ 8–10s |
 | `PAUSE` (assemble) | 0.14 | Khoảng nghỉ giữa các beat trong `BEATS` (giây) |
-| `EXPORT_SPEED` (assemble) | 1.10 | Tốc độ xuất video, âm thanh (`atempo=1.10`) và phụ đề `.srt` ở bước `final` (`1.1x`) |
+| `EXPORT_SPEED` (assemble) | 1.10 | Tốc độ xuất video, âm thanh (`rubberband=tempo=1.10:pitch=1.0:formant=preserved`) và phụ đề `.srt` ở bước `final` (`1.1x`) |
 | `seg_max` (choose) | 3.6 | Độ dài tối đa một đoạn hình (giây) |
 | `min_len` (pieces_for) | 1.0 | Bỏ mảnh cú máy ngắn hơn (giây) |
 | Tốc độ làm chậm tối thiểu | 0.62 | Khi cảnh nguồn ngắn hơn giọng đọc (mục tiêu luôn là `slow: []`) |
-| `ORIG_VOL` (assemble) | 0.0 | Mặc định tắt tiếng gốc ở phần Review (giữ tiếng hiện trường ở Intro qua `sfx_lead_sec`) |
+| `ORIG_VOL` (assemble) | 0.0 | Mặc định tắt hoàn toàn tiếng gốc ở cả Intro và Review (chống nháy âm thanh nền) |
+| `REQUIRE_ANCHOR_CHECK` (assemble) | True | Cổng khóa an toàn bắt buộc: chạy `verify_anchors.py` trong `make_srt` và `plan` |
 | `BURN_SUBS` (assemble) | False | Mặc định không in đè phụ đề Việt lên hình (xuất rời `output/review_vi.srt`) |
 | `BLUR_SUBS` (assemble) | False (hoặc True khi cần) | Tùy chọn làm mờ hộp phụ đề Trung 2D vừa khít từng câu thoại |
 | `ZOOM` (assemble) | 1.05 | Phóng to khung hình |
@@ -605,8 +636,8 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
 | Khoảng lặng TTS | −48 dB | Ngưỡng cắt khoảng lặng đầu/cuối giọng đọc (`silenceremove`) |
 | Phụ đề rời / ASS | Roboto Bold 64 (dọc) / 48 (ngang) | ≤ 58 ký tự/cụm, ≤ 30 ký tự/dòng (dọc) hoặc ≤ 82 ký tự/cụm, ≤ 44 ký tự/dòng (ngang) |
 | Mã hóa phần cứng | `h264_nvenc` (Win) / `h264_videotoolbox` (Mac) | Tự động chọn theo hệ điều hành, AAC 192k, 48 kHz |
-| Chuẩn âm lượng | loudnorm I = −15, TP = −1.5 | |
-| TTS | `viet_rv_v3_dt6fwnxQ` (`tools/voice_sample_v3.mp3`), `speech-02-hd`, `speed = 1.0` | Giữ nguyên tốc độ tự nhiên `1.0`, không can thiệp `atempo` |
+| Chuẩn âm lượng | `highpass=f=60` + gain tuyến tính `-15.5 LUFS` + `alimiter=-1.5dB` | Không dùng `acompressor` / `loudnorm` dynamic để giữ giọng sạch tuyệt đối |
+| TTS (Model Local) | **`VieNeu-TTS-v3-Turbo`** (`D:\final_I2V\TTS_venu`), giọng **`Ngọc Huyền`** (WAV lossless 48kHz `PCM_16`) | Chạy đa luồng offline ONNX `fp32` qua `tools/run_vieneu_tts.py` (hoặc tùy chọn MCP `dgt-auto-tts` `viet_rv_v3_dt6fwnxQ`) |
 
 ---
 
@@ -655,6 +686,13 @@ Khi một cảnh hồi tưởng ngắn (ví dụ 5 giây cảnh rơi xuống nư
 ### 12.11. Phụ đề Trung nét mảnh hoặc nền áo trắng làm sót hộp làm mờ 2D
 Ở Tập 2, font chữ Trung mảnh hơn Tập 1 và nhiều cảnh nhân vật mặc vest trắng/kem trùng màu chữ nên bộ dò viền sáng–tối đơn thuần có thể bỏ sót một số câu thoại ngắn.
 - **Giải pháp đã tích hợp sẵn vào `pipeline/assemble.py` (`detect_all_seg_boxes`):** Hạ ngưỡng nhận diện nét chữ (`white > 195`, `dark < 95`, `prof > 5`), quét 9 khung mẫu mỗi đoạn cắt, và **kết hợp đối chiếu mốc thời gian của file `.srt` gốc** cùng nội suy tọa độ dọc (`interp_y`) từ các đoạn lân cận. Nhờ đó 100% câu thoại đều được che mờ chuẩn xác mà chiều cao hộp mờ vẫn gọn (`~110 px`).
+
+### 12.12. Giọng lồng tiếng Việt có tiếng hơi rè/xé kim loại ở đầu ra cuối
+Kiểm tra phổ và đối chiếu A/B phát hiện 3 nguyên nhân chồng chéo nhau trong chuỗi âm thanh cũ: (1) `sf.write(..., format="MP3")` trong `tools/run_vieneu_tts.py` nén trung gian xuống chỉ ~`74 kbps` trước khi nén lần 2 sang AAC; (2) `atempo=1.10` dùng thuật toán WSOLA thô gây méo pha rung rè trên thanh điệu tiếng Việt của neural codec; (3) `acompressor` (`-18dB`, ratio `3`, attack `5ms`) + `loudnorm` 1-pass dynamic khuếch đại hạt nhiễu codec ở cuối chữ.
+- **Giải pháp đã khóa vĩnh viễn vào Core (`tools/run_vieneu_tts.py` & `pipeline/assemble.py`):**
+  - Xuất thẳng **WAV lossless 48 kHz `PCM_16`** (`{idx}.wav`) từ `VieNeu-TTS-v3-Turbo`, `assemble.py` tự ưu tiên `.wav` trước `.mp3`.
+  - Thay `atempo=1.10` bằng **`rubberband=tempo=1.1000:pitch=1.0:formant=preserved`** (giữ nguyên formant, không rè rung).
+  - Bỏ `acompressor` & `loudnorm` dynamic, thay bằng `highpass=f=60` + khuếch đại tuyến tính cố định theo `-15.5 LUFS` + `alimiter=limit=-1.5dB:attack=5:release=50` + AAC `192k` 48 kHz.
 
 ---
 
@@ -742,13 +780,13 @@ Mỗi khi hoàn thành một bộ phim mới, luôn chạy qua 11 bước kiểm
    *(Kết quả `bad_intro` và `bad_beats` bắt buộc phải là `[]`)*.
 2. **[ ] Kiểm tra `INTRO_DUB` (Không Spoil Kết Quả) & Ngôi kể `BEATS` (Storyteller Voice):** Đảm bảo 30s đầu là cảnh cay nghiệt/gay cấn bỏ lửng trước khi lật kèo (không lộ kết cục cuối phim), mỗi câu ngắn tách thành 1 dòng riêng (`post_pause_sec` `0.20–0.60s`), và phần `BEATS` giữ vững ngôi thứ ba (không nhảy ngôi thứ nhất/thứ hai đối thoại trực tiếp).
 3. **[ ] Kiểm tra độ dài cửa sổ hình so với lời đọc:** Đảm bảo mọi beat đều có đủ cảnh sạch (`beats with slow-motion fill: []` khi chạy `assemble.py audio plan`).
-4. **[ ] Xóa cache âm thanh cũ trước khi chạy TTS:** Xóa sạch `work/tts/narration/*.mp3` và `work/aud/*.wav` trước khi gọi MCP `start_tts`.
-5. **[ ] Xuất `.srt` qua `python pipeline/assemble.py make_srt` (tuyệt đối không nạp `.txt`) vào MCP TTS:** Đảm bảo `total_lines == done == len(INTRO_DUB) + len(BEATS)` và `short_lines == []`.
-6. **[ ] Trả tốc độ TTS về mặc định (`1.0`) sau khi chạy xong:** Gọi `set_tts_settings(change_speed=False, speed=1.0)`.
+4. **[ ] Xóa cache âm thanh cũ trước khi chạy TTS:** Xóa sạch `work/tts/narration/*.wav`, `work/tts/narration/*.mp3` và `work/aud/*.wav` (script `tools/run_vieneu_tts.py` đã tự động xóa `work/tts/narration/*`).
+5. **[ ] Xuất `.srt` qua `python pipeline/assemble.py make_srt` (tuyệt đối không nạp `.txt`):** Đảm bảo xuất đầy đủ `M` câu `INTRO_DUB` + `K` vế câu `BEATS` (`split_clauses=True`).
+6. **[ ] Lồng tiếng bằng Model Local `VieNeu-TTS-v3-Turbo` (Giọng `Ngọc Huyền`, WAV lossless 48kHz `PCM_16`):** Chạy `& "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6` (hoặc dùng `tools/run_dgt_tts.py` khi cần).
 7. **[ ] Soát lỗi phát âm ngược (`qa_tts.py`):** Chạy Whisper tiếng Việt trên 7–8 beat mẫu để chắc chắn tên riêng Hán Việt và các con số được đọc rõ ràng.
 8. **[ ] Soát bảng ảnh QA (`qa_sheet.py`):** Mở xem trực tiếp tất cả các ảnh `work/qa/qa_*.jpg` (đã tự động cộng độ lệch `intro_dur` từ `work/intro_meta.json`) để chắc chắn **100% khung hình khớp với nội dung câu chuyện đang kể** (không dính thẻ tên nhân vật, không nhầm cảnh hồi tưởng, không dính chữ "未完待续").
-9. **[ ] Xuất kèm file `output/review_vi.srt`, `output/kich_ban_review.txt` và `output/youtube_seo.txt`:** Chapters trong `youtube_seo.txt` tính chính xác theo trường `start_sec` trong `work/plan.json` (đã cộng `intro_dur`).
-10. **[ ] Kiểm tra thông số file `output/review_vi.mp4`:** Có đủ luồng H.264 + AAC 48kHz, âm lượng chuẩn hóa khoảng `-15 LUFS`, hình và tiếng đồng bộ từ giây đầu (30s Cold Open + 0.55s Freeze Frame) đến giây cuối.
+9. **[ ] Xuất kèm file `output/review_vi.srt`, `output/kich_ban_review.txt` và `output/youtube_seo.txt`:** Chapters trong `youtube_seo.txt` lấy trực tiếp theo trường `start_sec` trong `work/plan.json` (đã bao gồm `intro_dur` và hệ số `1.10x`).
+10. **[ ] Kiểm tra thông số file `output/review_vi.mp4`:** Có đủ luồng H.264 + AAC 192k 48kHz, âm thanh chạy chuỗi sạch (`WAV lossless` + `rubberband 1.10x` + `highpass=f=60` + gain tuyến tính `-15.5 LUFS` + `alimiter=-1.5dB`), hình và tiếng đồng bộ từ giây đầu (30s Cold Open + 0.55s Freeze Frame) đến giây cuối.
 11. **[ ] Dọn sạch toàn bộ dữ liệu tạm sau khi hoàn thành:** Sau khi đã kiểm tra xong thành phẩm trong `output/`, xóa sạch `work/`, `pipeline/__pycache__/` và file `.mp4` + `.srt` trong `input/` (giữ lại `input/.gitkeep`).
 
 ### 14.2. Prompt mẫu (Master Prompt) để giao việc cho AI ở các bộ phim tiếp theo
@@ -756,7 +794,7 @@ Mỗi khi hoàn thành một bộ phim mới, luôn chạy qua 11 bước kiểm
 Lần tới khi có một bộ phim mới, bạn chỉ cần bỏ file `.mp4` và `.srt` vào thư mục `input/`, sau đó nhắn ngắn gọn cho AI (bởi file `AGENTS.md` đã tự động nạp toàn bộ quy tắc):
 
 > **Prompt mẫu:**
-> *"Xử lý tập mới trong `input/` giúp tôi nhé (không cần che mờ sub). Hãy tuân thủ đầy đủ quy trình trong `AGENTS.md` và `README.md`: làm 30s mở màn thoại gốc `INTRO_DUB` cay nghiệt/kịch tính (tách từng câu ngắn có ngắt nghỉ tự nhiên, tuyệt đối không spoil kết quả cuối phim) + `0.55s` chuyển cảnh + `112–120` beat Review Người Kể Chuyện (`~7.000–7.600` âm tiết), lồng tiếng qua MCP `dgt-auto-tts`, kiểm tra QA (`slow: []`, `qa_tts.py`, `qa_sheet.py`), xuất bộ SEO YouTube và dọn rác sau khi hoàn tất."*
+> *"Xử lý tập mới trong `input/` giúp tôi nhé (không cần che mờ sub). Hãy tuân thủ đầy đủ quy trình trong `AGENTS.md` và `README.md`: làm 30s mở màn thoại gốc `INTRO_DUB` cay nghiệt/kịch tính (tách từng câu ngắn có ngắt nghỉ tự nhiên, tuyệt đối không spoil kết quả cuối phim) + `0.55s` chuyển cảnh + `112–120` beat Review Người Kể Chuyện (`~7.000–7.600` âm tiết), lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` giọng `Ngọc Huyền` (`tools/run_vieneu_tts.py`), kiểm tra QA (`slow: []`, `qa_tts.py`, `qa_sheet.py`), xuất bộ SEO YouTube và dọn rác sau khi hoàn tất."*
 
 ---
 
@@ -769,6 +807,6 @@ Lần tới khi có một bộ phim mới, bạn chỉ cần bỏ file `.mp4` v�
 | Tách cú máy đa luồng 8 nhân (`shots.py`) | ~2–3 phút | ~4–6 phút | `ProcessPoolExecutor(8)` |
 | Ảnh tổng quan + quét chữ overlay | ~2–3 phút | ~3–5 phút | Tự động co giãn bước chụp gói gọn ~22 tấm ảnh |
 | Viết kịch bản `INTRO_DUB` + `BEATS` (AI) | ~8–10 phút | ~10–12 phút | 12–16 câu Intro + 112–120 beat Review (~7.000–7.600 âm tiết) |
-| Lồng tiếng `M + N` câu qua MCP (`speed=1.08`) | ~4–4,5 phút | ~4–4,5 phút | Không phụ thuộc độ dài phim gốc |
+| Lồng tiếng `M + K` câu qua Model Local `VieNeu-TTS` (`Ngọc Huyền`) | ~4,5–5,5 phút | ~4,5–5,5 phút | Chạy đa luồng 4 tiến trình ONNX offline, không phụ thuộc mạng |
 | Render Intro + các beat + bản cuối (~25 phút) | ~3–4 phút | ~3,5–4,5 phút | Sửa lẻ chỉ mất ~15–30 giây nhờ cache `.sig` |
 | **Tổng (chạy song song tiền xử lý)** | **~20–25 phút** | **~25–30 phút** | Khuyên dùng |

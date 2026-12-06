@@ -15,7 +15,12 @@ n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
 src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 is_landscape = src_w >= src_h
-W, H = (1920, 1080) if is_landscape else (1080, 1920)
+if is_landscape:
+    H = 1080
+    W = max(2, int(round(H * src_w / src_h / 2.0)) * 2) if src_h > 0 else 1920
+else:
+    W = 1080
+    H = max(2, int(round(W * src_h / src_w / 2.0)) * 2) if src_w > 0 else 1920
 ZOOM = 1.05
 
 random.seed(1)
@@ -43,7 +48,7 @@ for i in range(400):
         if len(gbest) > 22:
             bands.append((round(t, 1), int(gbest[0]), int(gbest[-1])))
 
-print(f"source: {src_w}x{src_h} ({'16:9' if is_landscape else '9:16'}), frames with sub: {len(bands)}")
+print(f"source: {src_w}x{src_h} -> target {W}x{H}, frames with sub: {len(bands)}")
 
 if len(bands) >= 15:
     tops = sorted(b[1] for b in bands)
@@ -81,6 +86,8 @@ cv2.imwrite(os.path.join(WORK, "band_mask.png"), mask)
 meta = {
     "src_w": src_w,
     "src_h": src_h,
+    "fps": round(float(fps), 4),
+    "duration": round(float(n / fps), 3) if fps > 0 else 0.0,
     "is_landscape": is_landscape,
     "W": W,
     "H": H,

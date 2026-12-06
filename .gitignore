@@ -1,10 +1,15 @@
 input/*
 !input/.gitkeep
 output/*
+!output/.gitkeep
 work/*
 1.mp4
 1.srt
 __pycache__/
 *.pyc
 
-tools/
+tools/ffmpeg
+tools/ffmpeg.exe
+tools/ffprobe
+tools/ffprobe.exe
+tools/unihan/

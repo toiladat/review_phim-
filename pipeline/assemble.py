@@ -8,16 +8,36 @@ Stages (cached in work/):
   final  : concat beats, build pure Vietnamese narration track (no original audio, no burned-in subs/title),
            mux & export output/review_vi.mp4 + output/review_vi.srt + output/kich_ban_review.txt
 """
-import glob, json, math, os, re, shutil, subprocess, sys, wave
+import glob, importlib.util, json, math, os, re, shutil, subprocess, sys, wave
 from concurrent.futures import ThreadPoolExecutor
 import cv2, numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-import script_beats as _sb
-from script_beats import BEATS, TITLE
-INTRO_DUB = getattr(_sb, "INTRO_DUB", [])
 
+
+def _parse_lang_arg(argv):
+    for i, a in enumerate(argv):
+        if a == "--lang" and i + 1 < len(argv):
+            return argv[i + 1].strip().lower()
+        if a.startswith("--lang="):
+            return a.split("=", 1)[1].strip().lower()
+    return os.environ.get("REVIEW_LANG", "vi").strip().lower() or "vi"
+
+
+LANG = _parse_lang_arg(sys.argv[1:])
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRIPT_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "script_beats.py" if LANG == "vi" else f"script_beats_{LANG}.py",
+)
+if not os.path.exists(SCRIPT_PATH):
+    raise SystemExit(f"missing script for --lang {LANG}: {SCRIPT_PATH}")
+_spec = importlib.util.spec_from_file_location(f"_sb_{LANG}", SCRIPT_PATH)
+_sb = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_sb)
+BEATS = _sb.BEATS
+TITLE = _sb.TITLE
+INTRO_DUB = getattr(_sb, "INTRO_DUB", [])
 
 
 def _find_input(ext, default_name):
@@ -41,13 +61,19 @@ def _find_ffmpeg():
 
 SRC = _find_input("mp4", "1.mp4")
 SRT_PATH = _find_input("srt", "1.srt")
-WORK = os.path.join(ROOT, "work")
+SHARED_WORK = os.path.join(ROOT, "work")
+WORK = SHARED_WORK if LANG == "vi" else os.path.join(SHARED_WORK, LANG)
 FF = _find_ffmpeg()
 IS_MAC = sys.platform == "darwin"
 VCODEC_BEAT = (
-    ["-c:v", "h264_videotoolbox", "-q:v", "68", "-g", "60", "-pix_fmt", "yuv420p"]
+    ["-c:v", "h264_videotoolbox", "-q:v", "65", "-g", "60", "-pix_fmt", "yuv420p"]
     if IS_MAC
-    else ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-g", "60", "-pix_fmt", "yuv420p"]
+    else ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "22", "-b:v", "0", "-maxrate", "4500k", "-bufsize", "9000k", "-g", "60", "-pix_fmt", "yuv420p"]
+)
+VCODEC_FINAL = (
+    ["-c:v", "h264_videotoolbox", "-q:v", "58", "-maxrate", "3500k", "-bufsize", "7000k", "-g", "60", "-pix_fmt", "yuv420p"]
+    if IS_MAC
+    else ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "26", "-b:v", "0", "-maxrate", "3500k", "-bufsize", "7000k", "-g", "60", "-pix_fmt", "yuv420p"]
 )
 TTS_DIR = os.path.join(WORK, "tts", "narration")
 AUD = os.path.join(WORK, "aud")
@@ -58,23 +84,24 @@ FPS = FPS_NUM / FPS_DEN
 PAUSE = 0.14          # silence between beats (s)
 EXPORT_SPEED = 1.10   # final exported video & audio speed multiplier (1.1x)
 SEG_TARGET = 2.9      # preferred visual segment length (s)
-ORIG_VOL = 0.0        # original soundtrack muted (0.0 = pure Vietnamese narration)
-BURN_SUBS = False     # do not burn Vietnamese subtitles or title onto the video
+ORIG_VOL = 0.0        # original soundtrack muted (0.0 = pure narration)
+BURN_SUBS = False     # do not burn subtitles or title onto the video
 BLUR_SUBS = False     # do not blur Chinese hard-subs when False
+REQUIRE_ANCHOR_CHECK = True  # fail-closed: refuse to build plan.json if scene anchors fail verify_anchors.py
 W, H = 1080, 1920
 ZOOM = 1.05
 BAND_Y, BAND_H = 1215, 430
 HAS_HARDSUB = BLUR_SUBS
-META_P = os.path.join(WORK, "video_meta.json")
+META_P = os.path.join(SHARED_WORK, "video_meta.json")
 if os.path.exists(META_P):
     _meta = json.load(open(META_P))
     W, H = _meta.get("W", W), _meta.get("H", H)
     BAND_Y, BAND_H = _meta.get("band_y", BAND_Y), _meta.get("band_h", BAND_H)
     HAS_HARDSUB = _meta.get("has_hardsub", True) and BLUR_SUBS
 IS_LANDSCAPE = W >= H
-MASK_2D = os.path.join(WORK, "band_mask_2d.png")
-MASK_1D = os.path.join(WORK, "band_mask_1d.png")
-for d in (AUD, SEG, OUT):
+MASK_2D = os.path.join(SHARED_WORK, "band_mask_2d.png")
+MASK_1D = os.path.join(SHARED_WORK, "band_mask_1d.png")
+for d in (SHARED_WORK, WORK, AUD, SEG, OUT):
     os.makedirs(d, exist_ok=True)
 
 
@@ -101,8 +128,8 @@ def ensure_2d_mask():
 def run(cmd, quiet=True):
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
-        print("CMD FAILED:", " ".join(cmd)[:2000])
-        print(r.stderr[-3000:])
+        print("CMD FAILED:", " ".join(cmd)[:2000], flush=True)
+        print(r.stderr[-3000:], flush=True)
         raise SystemExit(1)
     return r
 
@@ -133,8 +160,25 @@ def _split_beat_clauses(txt):
     return [p + ("," if k < len(parts) - 1 else "") for k, p in enumerate(parts)]
 
 
-def stage_make_srt(split_clauses=True):
-    """Export INTRO_DUB (short voice lines) + BEATS (split by comma into clauses) to work/tts/narration.srt."""
+def stage_make_srt(split_clauses=True, skip_anchor_check=False, allow_no_evidence=False):
+    """Export INTRO_DUB (short voice lines) + BEATS (split by comma into clauses) to work/[lang/]tts/narration.srt."""
+    if REQUIRE_ANCHOR_CHECK and not skip_anchor_check:
+        import verify_anchors as _va
+        errs, _, _ = _va.verify_current_episode(
+            script_path=SCRIPT_PATH,
+            srt_path=SRT_PATH if os.path.exists(SRT_PATH) else None,
+            video_path=SRC if os.path.exists(SRC) else None,
+            work_dir=WORK,
+            shared_work_dir=SHARED_WORK,
+            lang=LANG,
+            strict_evidence=not allow_no_evidence,
+            verbose=True,
+        )
+        if errs:
+            raise SystemExit(
+                f"ABORTED make_srt [{LANG}]: {len(errs)} scene-alignment/text error(s) found by verify_anchors.py! "
+                f"Fix {os.path.basename(SCRIPT_PATH)} before running TTS."
+            )
     os.makedirs(os.path.join(WORK, "tts"), exist_ok=True)
     srt_p = os.path.join(WORK, "tts", "narration.srt")
     map_p = os.path.join(WORK, "tts", "beat_clause_map.json")
@@ -162,6 +206,46 @@ def stage_make_srt(split_clauses=True):
 
 
 # ---------------------------------------------------------------- audio
+def _find_tts_clip(idx):
+    """Prefer lossless 48kHz .wav (VieNeu-TTS) over .mp3 (Edge-TTS / backup)."""
+    for ext in ("wav", "mp3"):
+        p = os.path.join(TTS_DIR, f"{idx}.{ext}")
+        if os.path.exists(p):
+            return p
+    return os.path.join(TTS_DIR, f"{idx}.wav")
+
+
+def _ffmpeg_has_filter(name):
+    try:
+        out = subprocess.check_output(
+            [FF, "-hide_banner", "-filters"],
+            text=True, encoding="utf-8", errors="ignore",
+        )
+        return re.search(rf"\b{re.escape(name)}\b", out) is not None
+    except Exception:
+        return False
+
+
+def _measure_linear_gain_db(wav_path, target_lufs=-15.5):
+    """Measure integrated LUFS via ebur128/loudnorm pass-1 and return a constant linear gain (dB)
+    so we normalize volume evenly without any dynamic compression or codec-grain pumping."""
+    try:
+        r = subprocess.run(
+            [FF, "-hide_banner", "-i", wav_path, "-af",
+             f"loudnorm=I={target_lufs:.1f}:TP=-1.5:LRA=11:print_format=json",
+             "-f", "null", "-"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        m = re.search(r'"input_i"\s*:\s*"([-0-9.]+)"', r.stderr)
+        if m:
+            inp_i = float(m.group(1))
+            if -50.0 < inp_i < 0.0:
+                return round(max(-6.0, min(6.0, target_lufs - inp_i)), 2)
+    except Exception:
+        pass
+    return 0.0
+
+
 def stage_audio():
     """Plain & natural: only trim head/tail silence of each TTS clip. No per-beat tempo change,
     no internal pause splicing, so the narrator's own rhythm stays untouched and consistent."""
@@ -169,7 +253,7 @@ def stage_audio():
     if m_intro > 0:
         intro_info = []
         for idx in range(m_intro):
-            src = os.path.join(TTS_DIR, f"{idx + 1}.mp3")
+            src = _find_tts_clip(idx + 1)
             dst = os.path.join(AUD, f"intro_{idx + 1:03d}.wav")
             if not os.path.exists(src):
                 raise SystemExit(f"missing intro TTS {src}")
@@ -194,7 +278,7 @@ def stage_audio():
             clauses_meta = []
             clauses_txt = item.get("clauses", [])
             for k, s_idx in enumerate(item["srt_indices"]):
-                src = os.path.join(TTS_DIR, f"{s_idx}.mp3")
+                src = _find_tts_clip(s_idx)
                 if not os.path.exists(src):
                     raise SystemExit(f"missing clause TTS {src}")
                 c_wav = os.path.join(AUD, f"cl_{s_idx:04d}.wav")
@@ -218,7 +302,7 @@ def stage_audio():
             info.append({"i": i, "wav": dst, "dur": round(wav_dur(dst), 3), "clauses": clauses_meta})
     else:
         for i in range(len(BEATS)):
-            src = os.path.join(TTS_DIR, f"{m_intro + i + 1}.mp3")
+            src = _find_tts_clip(m_intro + i + 1)
             dst = os.path.join(AUD, f"{i + 1:03d}.wav")
             if not os.path.exists(src):
                 raise SystemExit(f"missing TTS {src}")
@@ -235,7 +319,7 @@ def stage_audio():
 
 # ---------------------------------------------------------------- plan
 def load_exclusions():
-    subs = json.load(open(os.path.join(WORK, "srt_condensed.json"), encoding="utf-8"))
+    subs = json.load(open(os.path.join(SHARED_WORK, "srt_condensed.json"), encoding="utf-8"))
     ex = []
     for st, en, tx in subs:
         if any(k in tx for k in ("待续", "法续", "佳续", "未完", "剧终", "完结")):
@@ -347,8 +431,8 @@ def _expected_y_zoomed(t):
     if IS_LANDSCAPE:
         return (min(int(H * 0.74), max(0, BAND_Y - 10)),
                 max(int(H * 0.96), min(H, BAND_Y + BAND_H + 10)))
-    return (min(1235, max(0, BAND_Y - 10)),
-            max(1618, min(H, BAND_Y + BAND_H + 10)))
+    return (min(int(H * 0.643), max(0, BAND_Y - 10)),
+            max(int(H * 0.843), min(H, BAND_Y + BAND_H + 10)))
 
 
 def _detect_sub_zoomed(zimg, t):
@@ -515,9 +599,105 @@ def compute_intro_dur():
     return round(t_cur, 4)
 
 
-def stage_plan(info):
-    shots = json.load(open(os.path.join(WORK, "shots.json")))
-    flags_p = os.path.join(WORK, "shot_flags.json")
+def choose_for_windows(windows, D, clean, shots, excl, used, seg_max=3.6):
+    """Choose footage segments for a beat. When multiple comma-separated sub-windows
+    are specified (e.g. 'a-b,c-d' for 2 distinct actions in one beat), guarantees
+    chronological footage from EVERY sub-window via water-filling allocation."""
+    tot = lambda ps: sum(b - a for a, b in ps)
+    if len(windows) <= 1:
+        allc, freshc = pieces_for(windows, clean, excl, used)
+        alls, fresh_s = pieces_for(windows, shots, excl, used)
+        for cand in (freshc, allc, fresh_s, alls):
+            if tot(cand) >= D * 0.75:
+                use = cand
+                break
+        else:
+            use = max((freshc, allc, fresh_s, alls), key=tot)
+        return choose(use, D, seg_max=seg_max)
+
+    target_each = D / len(windows)
+    sub_pools = []
+    local_used = list(used)
+    for w in windows:
+        allc, freshc = pieces_for([w], clean, excl, local_used)
+        alls, fresh_s = pieces_for([w], shots, excl, local_used)
+        for cand in (freshc, allc, fresh_s, alls):
+            if tot(cand) >= max(1.8, target_each * 0.75):
+                use_w = cand
+                break
+        else:
+            use_w = max((freshc, allc, fresh_s, alls), key=tot)
+        av = tot(use_w)
+        if av >= 1.0:
+            sub_pools.append((use_w, av))
+
+    if len(sub_pools) <= 1:
+        allc, freshc = pieces_for(windows, clean, excl, used)
+        alls, fresh_s = pieces_for(windows, shots, excl, used)
+        for cand in (freshc, allc, fresh_s, alls):
+            if tot(cand) >= D * 0.75:
+                use = cand
+                break
+        else:
+            use = max((freshc, allc, fresh_s, alls), key=tot)
+        return choose(use, D, seg_max=seg_max)
+
+    k = len(sub_pools)
+    tot_avail = sum(av for _, av in sub_pools)
+    if tot_avail <= D * 1.02:
+        alloc = [D * (av / tot_avail) for _, av in sub_pools]
+    else:
+        caps = [av * 0.96 for _, av in sub_pools]
+        if sum(caps) < D:
+            caps = [av for _, av in sub_pools]
+        alloc = [0.0] * k
+        rem = D
+        active = list(range(k))
+        while rem > 1e-4 and active:
+            share = rem / len(active)
+            next_active = []
+            used_now = 0.0
+            for idx in active:
+                add = min(share, caps[idx] - alloc[idx])
+                alloc[idx] += add
+                used_now += add
+                if caps[idx] - alloc[idx] > 1e-4:
+                    next_active.append(idx)
+            rem -= used_now
+            if used_now <= 1e-6:
+                break
+            active = next_active
+
+    segs = []
+    for (use_w, _), d_w in zip(sub_pools, alloc):
+        if d_w <= 0.05:
+            continue
+        part = choose(use_w, d_w, seg_max=seg_max)
+        if part:
+            segs.extend(part)
+    return segs or None
+
+
+def stage_plan(info, skip_anchor_check=False, allow_no_evidence=False):
+    if REQUIRE_ANCHOR_CHECK and not skip_anchor_check:
+        import verify_anchors as _va
+        errs, _, _ = _va.verify_current_episode(
+            script_path=SCRIPT_PATH,
+            srt_path=SRT_PATH if os.path.exists(SRT_PATH) else None,
+            video_path=SRC if os.path.exists(SRC) else None,
+            work_dir=WORK,
+            shared_work_dir=SHARED_WORK,
+            lang=LANG,
+            strict_evidence=not allow_no_evidence,
+            verbose=True,
+        )
+        if errs:
+            raise SystemExit(
+                f"ABORTED stage_plan [{LANG}]: {len(errs)} scene-alignment error(s) found by verify_anchors.py! "
+                f"Fix {os.path.basename(SCRIPT_PATH)} first."
+            )
+    shots = json.load(open(os.path.join(SHARED_WORK, "shots.json")))
+    flags_p = os.path.join(SHARED_WORK, "shot_flags.json")
     clean = shots
     if os.path.exists(flags_p):
         flags = json.load(open(flags_p))
@@ -534,16 +714,7 @@ def stage_plan(info):
         nfr = round(D * FPS)
         D = nfr / FPS
         windows = parse_windows(spec)
-        allc, freshc = pieces_for(windows, clean, excl, used)
-        alls, fresh_s = pieces_for(windows, shots, excl, used)
-        tot = lambda ps: sum(b - a for a, b in ps)
-        for cand in (freshc, allc, fresh_s, alls):
-            if tot(cand) >= D * 0.75:
-                use = cand
-                break
-        else:
-            use = max((freshc, allc, fresh_s, alls), key=tot)
-        segs = choose(use, D)
+        segs = choose_for_windows(windows, D, clean, shots, excl, used)
         if not segs:
             raise SystemExit(f"no visuals for beat {ai['i'] + 1}: {spec}")
         used.extend((a, b) for a, b, _ in segs)
@@ -615,7 +786,16 @@ def render_beat(p, force=False):
     cmd += ["-filter_complex", ";".join(fc), "-map", "[vo]", "-an",
             "-frames:v", str(p["frames"]), "-t", f"{p['dur']:.4f}", "-r", f"{FPS_NUM}/{FPS_DEN}",
             *VCODEC_BEAT, out]
-    run(cmd)
+    for attempt in range(3):  # transient NVENC/session failures: retry before giving up
+        try:
+            run(cmd)
+            break
+        except SystemExit:
+            if attempt == 2:
+                print(f"beat {p['i'] + 1}: render failed 3 times", flush=True)
+                raise
+            import time as _t
+            _t.sleep(4)
     open(sigf, "w").write(sig)
     return out
 
@@ -719,15 +899,18 @@ def build_intro_assets():
         t_blk_start = t_cur
         for idx, sfx_lead, post_pause, txt in blk["items"]:
             if sfx_lead > 0:
-                sfx_wav = os.path.join(AUD, f"intro_sfx_{b_i}_{idx}.wav")
-                run([FF, "-y", "-hide_banner", "-loglevel", "error",
-                     "-ss", f"{blk['src_s']:.3f}", "-t", f"{sfx_lead:.3f}", "-i", SRC,
-                     "-af", f"volume=0.70,afade=t=out:st={max(0.0, sfx_lead - 0.35):.2f}:d=0.35",
-                     "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", sfx_wav])
-                with wave.open(sfx_wav, "rb") as ws:
-                    s_raw = ws.readframes(ws.getnframes())
                 need_s = round(sfx_lead * sr)
-                s_raw = s_raw[:need_s * 2] + b"\x00\x00" * max(0, need_s - len(s_raw) // 2)
+                if ORIG_VOL > 0:
+                    sfx_wav = os.path.join(AUD, f"intro_sfx_{b_i}_{idx}.wav")
+                    run([FF, "-y", "-hide_banner", "-loglevel", "error",
+                         "-ss", f"{blk['src_s']:.3f}", "-t", f"{sfx_lead:.3f}", "-i", SRC,
+                         "-af", f"volume={0.70 * ORIG_VOL:.3f},afade=t=out:st={max(0.0, sfx_lead - 0.35):.2f}:d=0.35",
+                         "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", sfx_wav])
+                    with wave.open(sfx_wav, "rb") as ws:
+                        s_raw = ws.readframes(ws.getnframes())
+                    s_raw = s_raw[:need_s * 2] + b"\x00\x00" * max(0, need_s - len(s_raw) // 2)
+                else:
+                    s_raw = b"\x00\x00" * need_s
                 audio_chunks.append(s_raw)
                 t_cur += sfx_lead
 
@@ -840,16 +1023,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 cl_dur = float(cm.get("dur", 0.0))
                 cl_pause = float(cm.get("pause", 0.0))
                 if cl_txt and cl_dur > 0:
-                    sub_chunks = split_chunks(cl_txt)
-                    weights = [max(len(c.split()), 1) for c in sub_chunks]
-                    tot_w = sum(weights)
-                    tc = t
-                    for c, w_ in zip(sub_chunks, weights):
-                        d = cl_dur * w_ / tot_w
-                        ev.append(f"Dialogue: 0,{ass_time(tc / sp)},{ass_time((tc + d) / sp)},Sub,,0,0,0,,{{\\an5\\pos({W // 2},{BAND_Y + BAND_H // 2})}}{wrap2(c)}")
-                        srt_blocks.append(f"{idx}\n{srt_time(tc / sp)} --> {srt_time((tc + d) / sp)}\n{c}\n")
-                        idx += 1
-                        tc += d
+                    ev.append(f"Dialogue: 0,{ass_time(t / sp)},{ass_time((t + cl_dur) / sp)},Sub,,0,0,0,,{{\\an5\\pos({W // 2},{BAND_Y + BAND_H // 2})}}{wrap2(cl_txt)}")
+                    srt_blocks.append(f"{idx}\n{srt_time(t / sp)} --> {srt_time((t + cl_dur) / sp)}\n{cl_txt}\n")
+                    idx += 1
                 t += cl_dur + cl_pause
         else:
             chunks = split_chunks(p["text"])
@@ -872,7 +1048,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 
 # ---------------------------------------------------------------- final
-def stage_final(plan, name="review_vi.mp4"):
+def stage_final(plan, name=None):
+    if name is None:
+        name = f"review_{LANG}.mp4"
     intro_v, intro_pcm, intro_srt, intro_dur = build_intro_assets()
 
     # 1) concat beat videos
@@ -904,17 +1082,25 @@ def stage_final(plan, name="review_vi.mp4"):
             wo.writeframes(data)
             t_samples += need
 
-    # 3) generate ASS/SRT/script files on disk, and mux video + pure Vietnamese narration audio
-    ass = os.path.join(WORK, "subs_vi.ass")
-    srt_out = os.path.join(OUT, "review_vi.srt")
-    txt_out = os.path.join(OUT, "kich_ban_review.txt")
+    # 3) generate ASS/SRT/script files on disk, and mux video + pure narration audio
+    ass = os.path.join(WORK, f"subs_{LANG}.ass")
+    srt_out = os.path.join(OUT, f"review_{LANG}.srt")
+    txt_out = os.path.join(OUT, "kich_ban_review.txt" if LANG == "vi" else f"kich_ban_review_{LANG}.txt")
     total = build_ass_and_srt(plan, ass, srt_out, txt_out, intro_srt=intro_srt, intro_offset=intro_dur)
     out = os.path.join(OUT, name)
     sp = EXPORT_SPEED if EXPORT_SPEED and EXPORT_SPEED > 0 else 1.0
-    atempo_prefix = f"atempo={sp:.4f}," if abs(sp - 1.0) > 1e-4 else ""
-    af = (f"[1:a]{atempo_prefix}aformat=channel_layouts=stereo,volume=1.0,"
-          f"acompressor=threshold=-18dB:ratio=3:attack=5:release=120,"
-          f"loudnorm=I=-15:TP=-1.5:LRA=11,afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[a]")
+    if abs(sp - 1.0) > 1e-4:
+        if _ffmpeg_has_filter("rubberband"):
+            tempo_prefix = f"rubberband=tempo={sp:.4f}:pitch=1.0:formant=preserved,"
+        else:
+            tempo_prefix = f"atempo={sp:.4f},"
+    else:
+        tempo_prefix = ""
+    gain_db = _measure_linear_gain_db(nar, target_lufs=-15.5)
+    vol_flt = f"volume={gain_db:+.2f}dB," if abs(gain_db) >= 0.1 else ""
+    af = (f"[1:a]{tempo_prefix}aformat=channel_layouts=stereo,"
+          f"highpass=f=60,{vol_flt}alimiter=limit=-1.5dB:attack=5:release=50,"
+          f"afade=t=out:st={max(0.0, total - 1.2):.2f}:d=1.2[a]")
     hwaccel_args = [] if IS_MAC else ["-hwaccel", "cuda"]
     if BURN_SUBS:
         ass_ff = ass.replace("\\", "/").replace(":", "\\:")
@@ -923,13 +1109,13 @@ def stage_final(plan, name="review_vi.mp4"):
         vf += f"subtitles='{ass_ff}':fontsdir='{fonts_ff}'"
         run([FF, "-y", "-hide_banner", "-loglevel", "error", *hwaccel_args, "-i", joined, "-i", nar, "-vf", vf,
              "-filter_complex", af, "-map", "0:v", "-map", "[a]",
-             *VCODEC_BEAT, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+             *VCODEC_FINAL, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
              "-movflags", "+faststart", out])
     elif abs(sp - 1.0) > 1e-4:
         vf = f"setpts=PTS/{sp:.4f},fps={FPS_NUM}/{FPS_DEN}"
         run([FF, "-y", "-hide_banner", "-loglevel", "error", *hwaccel_args, "-i", joined, "-i", nar, "-vf", vf,
              "-filter_complex", af, "-map", "0:v", "-map", "[a]",
-             *VCODEC_BEAT, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+             *VCODEC_FINAL, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
              "-movflags", "+faststart", out])
     else:
         # Pure video copy (no burned-in Vietnamese subs or title) + pure Vietnamese narration audio
@@ -942,13 +1128,58 @@ def stage_final(plan, name="review_vi.mp4"):
 
 
 if __name__ == "__main__":
-    stages = sys.argv[1:] or ["audio", "plan", "beats", "final"]
-    if "make_srt" in stages:
-        stage_make_srt()
-        if len(stages) == 1:
+    raw_args = sys.argv[1:]
+    skip_anchor = "--skip-anchor-check" in raw_args
+    allow_no_ev = "--allow-no-evidence" in raw_args
+    stages = []
+    _i = 0
+    while _i < len(raw_args):
+        _a = raw_args[_i]
+        if _a == "--lang" and _i + 1 < len(raw_args):
+            _i += 2
+        elif _a.startswith("--"):
+            _i += 1
+        else:
+            stages.append(_a)
+            _i += 1
+    stages = stages or ["audio", "plan", "beats", "final"]
+    if "check" in stages:
+        import verify_anchors as _va
+        errs, _, _ = _va.verify_current_episode(
+            script_path=SCRIPT_PATH,
+            srt_path=SRT_PATH if os.path.exists(SRT_PATH) else None,
+            video_path=SRC if os.path.exists(SRC) else None,
+            work_dir=WORK,
+            shared_work_dir=SHARED_WORK,
+            lang=LANG,
+            strict_evidence=not allow_no_ev,
+            verbose=True,
+        )
+        if errs:
+            raise SystemExit(1)
+        stages = [s for s in stages if s != "check"]
+        if not stages:
             raise SystemExit(0)
+    if "make_srt" in stages:
+        stage_make_srt(skip_anchor_check=skip_anchor, allow_no_evidence=allow_no_ev)
+        stages = [s for s in stages if s != "make_srt"]
+        if not stages:
+            raise SystemExit(0)
+    if stages == ["audit"]:
+        import verify_anchors as _va
+        _va.cmd_audit(srt_path=SRT_PATH if os.path.exists(SRT_PATH) else None,
+                      work_dir=WORK, shared_work_dir=SHARED_WORK, lang=LANG)
+        raise SystemExit(0)
     info = stage_audio() if "audio" in stages else json.load(open(os.path.join(WORK, "beats_audio.json")))
-    plan = stage_plan(info) if "plan" in stages else json.load(open(os.path.join(WORK, "plan.json"), encoding="utf-8"))
+    plan = (
+        stage_plan(info, skip_anchor_check=skip_anchor, allow_no_evidence=allow_no_ev)
+        if "plan" in stages
+        else json.load(open(os.path.join(WORK, "plan.json"), encoding="utf-8"))
+    )
+    if "audit" in stages:
+        import verify_anchors as _va
+        _va.cmd_audit(srt_path=SRT_PATH if os.path.exists(SRT_PATH) else None,
+                      work_dir=WORK, shared_work_dir=SHARED_WORK, lang=LANG)
     if "beats" in stages:
         stage_beats(plan)
     if "final" in stages:
