@@ -42,9 +42,14 @@ Khi người dùng yêu cầu xử lý / làm video review cho một tập phim 
        `(block_id, "h:mm:ss.s", sfx_lead_sec, post_pause_sec, "Câu thoại ngắn"),  # @ev h:mm:ss <trích thoại gốc Trung hoặc [visual] mô tả cảnh>`.
      - **Khóa nhịp khớp khẩu hình cho `block_id`:** Mỗi `block_id` chỉ gom tối đa **1 – 2 câu liền nhau của cùng 1 cảnh/1 người nói** (tránh gom 4–5 câu vào 1 block gây trôi nhịp); cứ đổi người nói hoặc chuyển góc máy/cảnh mới thì đặt `block_id` mới bám đúng mốc giây thật trong SRT (`verify_anchors.py srt` / `grep`).
      - Ngay sau câu thoại cuối cùng của `INTRO_DUB` (điểm cắt Cliffhanger), `assemble.py` sẽ tự động chèn **0.55 giây khựng hình chuyển cảnh (Freeze Frame + Fade tối dần)** trước khi vào `BEATS`.
-  2. **`BEATS` (Phần Review Người Kể Chuyện – Khoảng 112 – 120 beat, ~7.000 – 7.600 âm tiết):**
+  2. **`BEATS` (Phần Review Người Kể Chuyện – Tự động co giãn số beat theo thời lượng phim gốc `input/*.mp4`):**
+     - **Bảng co giãn số beat theo thời lượng phim gốc (khóa trần an toàn `≤ 160` beat để không quá tải context, giữ 100% độ chính xác khớp cảnh):**
+       - Phim gốc **ngắn `< 1h30`** (`< 90p`): **`95 – 110` beat** (`~5.800 – 6.800` âm tiết → `~19 – 22 phút` VI / `~21 – 24 phút` ES ở `1.10x`).
+       - Phim gốc **trung bình `1h30 – 2h10`** (`90 – 130p`): **`115 – 128` beat** (`~7.000 – 7.900` âm tiết → `~22 – 26 phút` VI / `~25 – 28 phút` ES ở `1.10x`).
+       - Phim gốc **dài `2h10 – 2h40`** (`130 – 160p`): **`135 – 148` beat** (`~8.200 – 9.100` âm tiết → `~26 – 29 phút` VI / `~29 – 33 phút` ES ở `1.10x`).
+       - Phim gốc **siêu dài `> 2h40`** (`> 160p`): **`150 – 160` beat** (`~9.100 – 9.800` âm tiết → `~29 – 32 phút` VI / `~33 – 36 phút` ES ở `1.10x`).
      - **Beat 1 – Beat 2 (Cầu nối Mở Vòng Lặp Tò Mò – Không Spoil Kết Cục):** Nối tiếp ngay sau điểm cắt 30s mở màn (bằng ngôi thứ ba Người Kể Chuyện) để xoáy sâu vào sự cay nghiệt/bất công vừa diễn ra và hé mở ẩn ý rằng kẻ phản diện thực dụng kia vừa tự tay đẩy mình vào bi kịch hoặc mở ra bước ngoặt đổi đời mà không hề hay biết (giữ kín kết cục cuối phim để dẫn dắt người xem theo dõi từ đầu).
-     - **Beat 3 trở đi:** Kể tuyến tính toàn bộ câu chuyện theo phong cách Người Kể Chuyện ngôi thứ ba.
+     - **Beat 3 trở đi:** Kể tuyến tính toàn bộ câu chuyện theo phong cách Người Kể Chuyện ngôi thứ ba (với phim dài `≥ 2h10`, đào sâu hơn các đoạn tình cảm, tâm lý, đấu trí và cao trào vả mặt thay vì lướt nhanh).
      - **BẮT BUỘC NEO BẰNG CHỨNG SRT CHO TỪNG BEAT (`# @ev`):** Mỗi dòng trong `BEATS` **bắt buộc** gắn comment dẫn chứng ngay cuối dòng:
        `("h:mm:ss-h:mm:ss", "Lời bình ngôi thứ ba..."),  # @ev h:mm:ss <trích >=2 chữ Hán thật trong SRT/ASR tại mốc đó>`
        *(Với cảnh câm thuần hành động không có thoại trong SRT/ASR, ghi `# @ev h:mm:ss [visual] <mô tả cảnh trên sheet_XXXX.jpg>`; tỷ lệ `[visual]` tối đa 30%)*.
@@ -69,7 +74,7 @@ Khi người dùng yêu cầu xử lý / làm video review cho một tập phim 
    & "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6
    ```
    - Sử dụng trực tiếp model local **`VieNeu-TTS-v3-Turbo`** tại `D:\final_I2V\TTS_venu` (ONNX `fp32`) với giọng preset chuẩn **`Ngọc Huyền`** (48kHz, tự động chạy đa luồng 4 tiến trình ONNX offline, không phụ thuộc mạng hay bị lỗi `Retry: 25` / rate limit).
-   - Tự động xóa sạch file cũ trong `work/tts/narration/`, đọc `work/tts/narration.srt` (~450–500 dòng vế câu ngắn) và xuất thẳng **WAV lossless 48 kHz `PCM_16`** (`1.wav … (M+K).wav`) trong ~4–5 phút (**CẤM nén trung gian MP3 bitrate thấp** gây rè kim loại).
+   - Tự động xóa sạch file cũ trong `work/tts/narration/`, đọc `work/tts/narration.srt` (~450–720 dòng vế câu ngắn tùy số beat) và xuất thẳng **WAV lossless 48 kHz `PCM_16`** (`1.wav … (M+K).wav`) trong ~4–7 phút (**CẤM nén trung gian MP3 bitrate thấp** gây rè kim loại). Sau khi xong, chạy kiểm tra `ffprobe` toàn bộ WAV để đảm bảo `0` cue cụt tiếng hoặc lặp chữ (`long_stutter`).
    - *(Tùy chọn dự phòng)* Nếu muốn chạy qua tool `DgtAutoTTSMM` (MCP `dgt-auto-tts`, giọng `viet_rv_v3_dt6fwnxQ`, `speed=1.0`, `speech-02-hd`) thì mới dùng `python -u tools/run_dgt_tts.py`.
 
 ### Bước 5: Dựng video, Kiểm tra Sát Cảnh & QA, Xuất Bộ SEO
@@ -78,7 +83,7 @@ Khi người dùng yêu cầu xử lý / làm video review cho một tập phim 
    - `audit` tự động đối chiếu từng đoạn hình thực tế đã chọn trong `work/plan.json` với lời thoại SRT gốc và xuất báo cáo `work/audit_report.txt`. Kiểm tra các beat gắn nhãn `[CHECK]` / `[VISUAL]` (`python pipeline/verify_anchors.py audit --flagged`) và đối chiếu với `work/sheets/sheet_*.jpg` để chắc chắn **100% beat khớp đúng cảnh trước khi render**.
 2. Chạy `python -u pipeline/assemble.py beats final` để xuất `output/review_vi.mp4` (gồm 30s Intro Thoại + 0.55s Chuyển cảnh + Review, tự động áp dụng tốc độ xuất chuẩn **`EXPORT_SPEED = 1.10`** tức `1.1x` cho cả hình lẫn tiếng bằng **`rubberband=tempo=1.10:pitch=1.0:formant=preserved`** kết hợp `highpass=f=60` + khuếch đại tuyến tính về `-15.5 LUFS` + `alimiter=-1.5dB` — **KHÔNG dùng `atempo` WSOLA hay `acompressor` gắt** để giữ giọng trong, ấm, tuyệt đối không rè), `output/review_vi.srt` (đã đồng bộ mốc thời gian theo `1.1x`), `output/kich_ban_review.txt`.
 3. Chạy kiểm tra chất lượng hậu kỳ:
-   - `python -u pipeline/qa_tts.py 1 15 35 60 85 105 112` (kiểm tra phát âm tên riêng và câu chữ).
+   - `python -u pipeline/qa_tts.py` (chạy kiểm tra phát âm tên riêng và câu chữ trải đều từ đầu, giữa tới cuối tập theo tổng số beat thực tế `1 .. N`).
    - `python -u pipeline/qa_sheet.py` -> mở xem toàn bộ các ảnh `work/qa/qa_*.jpg` (chụp đúng điểm giữa `(start_sec + end_sec) / 2` của từng beat trên video `1.1x`). Nếu bất kỳ beat nào dính thẻ *"未完待续 / 完结"*, thẻ tên tập, màn hình đen, hoặc lệch cảnh/nhân vật, sửa lại cửa sổ + `# @ev` của beat đó rồi chạy lại `python -u pipeline/assemble.py plan audit beats final` (nhờ cache `.sig`, chỉ những beat sửa mới phải render lại, mất ~15 giây).
 4. *(Tùy chọn)* Nếu cần xuất bộ 3 ảnh Thumbnail, chạy `python -u pipeline/make_thumbnails.py` ngay ở bước này (trước khi xóa `work/` và `input/`).
 5. Tạo file `output/youtube_seo.txt` (gồm Top 5 Tiêu đề tối ưu CTR, Mô tả kèm ~10 mốc thời gian Chapters lấy trực tiếp từ trường `start_sec` trong `work/plan.json` — đã bao gồm `intro_dur` và hệ số `1.10x`, Thẻ Tags và Bình luận ghim) và gửi trực tiếp trong khung chat cho người dùng.
@@ -151,7 +156,7 @@ Khi người dùng yêu cầu sản xuất song song cả bản **Tiếng Việt
   - Bản Tây Ban Nha (`--lang es`): đọc `pipeline/script_beats_es.py`, lưu cache riêng tại `work/es/`, xuất `output/review_es.mp4`, `output/review_es.srt`, `output/kich_ban_review_es.txt`, `output/youtube_seo_es.txt`.
 
 ### 3.2. Chuẩn Kịch bản Tây Ban Nha (`pipeline/script_beats_es.py`)
-- **Dùng chung sườn cảnh đã chốt của bản Việt:** Giữ nguyên cấu trúc `INTRO_DUB` (~30s thoại gốc cay nghiệt không spoil kết cục, cùng `block_id` & `src_ts`), cùng số beat `BEATS` (`112–120` beat), cùng cửa sổ thời gian sát cảnh và **giữ nguyên 100% comment `# @ev h:mm:ss <trích chữ Hán thật>`** để qua cổng `verify_anchors.py --lang es check`.
+- **Dùng chung sườn cảnh đã chốt của bản Việt:** Giữ nguyên cấu trúc `INTRO_DUB` (~30s thoại gốc cay nghiệt không spoil kết cục, cùng `block_id` & `src_ts`), cùng số beat `BEATS` (`95–160` beat co giãn khớp 1–1 theo bảng thời lượng phim gốc của bản Việt), cùng cửa sổ thời gian sát cảnh và **giữ nguyên 100% comment `# @ev h:mm:ss <trích chữ Hán thật>`** để qua cổng `verify_anchors.py --lang es check`.
 - **Văn phong Tây Ban Nha Mỹ Latinh (Español Latino neutro, tự nhiên, cuốn hút):**
   - `INTRO_DUB`: Ngôi thứ nhất/thứ hai đối thoại trực tiếp sắc bén (có thể dùng dấu `¿...?`, `¡...!`), tách câu ngắn `4–12` từ/dòng.
   - `BEATS`: Giữ **100% ngôi thứ ba (Narrador en tercera persona)** kể chuyện gián tiếp đầy kịch tính; **CẤM** dấu `:`, `;`, `"`, `'`, `()`, dấu gạch ngang thoại `—`/`–`, chữ số `0-9` (viết số bằng chữ tiếng Tây Ban Nha chuẩn: *tres años, ochenta millones, cinco minutos*), chữ Hán.
@@ -184,6 +189,6 @@ Khi người dùng yêu cầu sản xuất song song cả bản **Tiếng Việt
    python -u pipeline/assemble.py --lang es audio plan audit beats final
    python -u pipeline/qa_sheet.py
    python -u pipeline/qa_sheet.py --lang es
-   python -u pipeline/qa_tts.py --lang es 1 25 60 95 112
+   python -u pipeline/qa_tts.py --lang es
    ```
 5. Xuất đủ 2 bộ SEO (`output/youtube_seo.txt` tiếng Việt & `output/youtube_seo_es.txt` tiếng Tây Ban Nha với Chapters lấy từ `work/es/plan.json`) rồi mới chạy Bước 6 dọn rác (`work/` tự động dọn sạch luôn cả `work/es/`).

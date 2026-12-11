@@ -3,7 +3,7 @@
 Tài liệu này mô tả **chi tiết từng bước** quy trình đã dùng để biến:
 
 - **Đầu vào:** `input/*.mp4` (phim ngắn Trung Quốc, khung dọc `9:16` hoặc ngang `16:9`, tự động nhận diện file trong `input/`) + `input/*.srt` (phụ đề Trung gốc)
-- **Đầu ra:** `output/review_vi.mp4` (**~24–27 phút**, gồm **~30s Mở màn Lồng tiếng Thoại gốc Cao trào `INTRO_DUB`** + **0.55s Freeze Frame chuyển cảnh** + **112–120 beat Review Người Kể Chuyện ~7.000–7.600 âm tiết**, mặc định khung hình sạch `BURN_SUBS = False`, tắt tiếng gốc phần Review `ORIG_VOL = 0.0`, tùy chọn che mờ sub Trung `BLUR_SUBS = False/True`) + `output/review_vi.srt` + `output/kich_ban_review.txt` + `output/youtube_seo.txt`
+- **Đầu ra:** `output/review_vi.mp4` (**~19–32 phút co giãn theo thời lượng phim gốc**, gồm **~30s Mở màn Lồng tiếng Thoại gốc Cao trào `INTRO_DUB`** + **0.55s Freeze Frame chuyển cảnh** + **`95–160` beat Review Người Kể Chuyện co giãn theo độ dài phim gốc**, mặc định khung hình sạch `BURN_SUBS = False`, tắt tiếng gốc phần Review `ORIG_VOL = 0.0`, tùy chọn che mờ sub Trung `BLUR_SUBS = False/True`) + `output/review_vi.srt` + `output/kich_ban_review.txt` + `output/youtube_seo.txt`
 
 > [!IMPORTANT]
 > Quy trình gồm **phần tự động (script Python + ffmpeg)** và **một phần do AI (trợ lý) làm thủ công**: đọc toàn bộ lời thoại, xem ảnh chụp các cảnh, rồi **tự viết kịch bản tiếng Việt** và chọn mốc thời gian hình ảnh cho từng câu. Hiện **chưa có script tự viết kịch bản** – file `pipeline/script_beats.py` là kết quả của bước này. Muốn làm phim khác, cần viết lại file đó (bằng tay hoặc nhờ AI) theo đúng định dạng mô tả ở [Bước 6](#bước-6--viết-kịch-bản-theo-beat-thủ-công--ai).
@@ -53,7 +53,7 @@ flowchart TD
 
 Ý tưởng cốt lõi: **Mở màn 30s Thoại gốc Cao trào (Cold Open Dubbing, không spoil kết cục) + Review Người Kể Chuyện (Audio-first)**.
 1. Mở đầu bằng **~28–35 giây (`INTRO_DUB`)** cắt trực tiếp phân cảnh cay nghiệt/kịch tính nhất phim (gồm `12–16` câu thoại ngắn `4–15` âm tiết, mỗi câu là 1 file voice riêng biệt kèm khoảng nghỉ tự nhiên `post_pause_sec` `0.20–0.60s`), dừng ngay ở đỉnh điểm Cliffhanger + `0.55s` Freeze Frame chuyển cảnh.
-2. Phần thân kịch bản chia thành **112–120 beat (`BEATS`, ~7.000–7.600 âm tiết)** theo ngôi thứ ba Người Kể Chuyện, mỗi beat dài `50–65` âm tiết (`4–5` vế ngắn ngăn cách bởi `3–4` dấu phẩy) và gắn **cửa sổ thời gian nguồn** bám sát hành động (`trung vị 40–50 giây`, không quá `85–90 giây`).
+2. Phần thân kịch bản chia thành **`95–160` beat (`BEATS`, co giãn tự động theo độ dài phim gốc: `<90p` → `95–110`, `90–130p` → `115–128`, `130–160p` → `135–148`, `>160p` → `150–160` beat)** theo ngôi thứ ba Người Kể Chuyện, mỗi beat dài `50–65` âm tiết (`4–5` vế ngắn ngăn cách bởi `3–4` dấu phẩy) và gắn **cửa sổ thời gian nguồn** bám sát hành động (`trung vị 40–55 giây`, không quá `85–90 giây`).
 3. Lồng tiếng từng câu ngắn của `INTRO_DUB` và **từng vế câu tách theo dấu phẩy** của `BEATS` (`split_clauses=True`, trung bình ~12–16 chữ/vế) bằng **Model Local `VieNeu-TTS-v3-Turbo`** (`D:\final_I2V\TTS_venu`, giọng preset chuẩn **`Ngọc Huyền`** 48kHz chạy qua `tools/run_vieneu_tts.py`; hoặc tùy chọn dự phòng qua MCP `dgt-auto-tts` giọng `viet_rv_v3_dt6fwnxQ`) → giọng đọc rõ chữ, nhịp thở tự nhiên, biết **chính xác thời lượng từng vế câu**, và giữ ánh xạ 1–1 từ mỗi vế câu sang đúng 1 block phụ đề trong `output/review_vi.srt` (không bị cắt ngang chữ).
 4. Trong cửa sổ thời gian của mỗi beat, chọn các cú máy sạch, rải đều, tổng thời lượng **khớp đúng** thời lượng giọng đọc + `PAUSE = 0.14s` mà không bị làm chậm (`slow: []`).
 5. Ghép `INTRO_DUB` + `0.55s` Freeze Frame + `BEATS`, áp dụng tốc độ xuất chuẩn **`EXPORT_SPEED = 1.10` (`1.1x`)** đồng bộ cho cả hình (`setpts=PTS/1.10`), tiếng (`rubberband=tempo=1.10:pitch=1.0:formant=preserved`) và phụ đề rời `.srt`, lọc trầm `highpass=f=60` + chuẩn hóa tuyến tính không nén động lực về `-15.5 LUFS` + `alimiter=-1.5dB`.
@@ -258,7 +258,7 @@ INTRO_DUB = [
     ...
 ]
 
-# Phần 2: Các Beat Review theo Phong cách Người Kể Chuyện (Ngôi thứ ba, 112–120 beat, ~7.000–7.600 âm tiết)
+# Phần 2: Các Beat Review theo Phong cách Người Kể Chuyện (Ngôi thứ ba, 95–160 beat co giãn theo thời lượng phim gốc)
 # Mọi beat BẮT BUỘC gắn `# @ev h:mm:ss <trích >=2 chữ Hán thật trong SRT/ASR>` (hoặc `[visual] mô tả cảnh trên sheet_XXXX.jpg`)
 BEATS = [
     # Beat 1–2: Cầu nối Mở Vòng Lặp Tò Mò (Không Spoil Kết Cục) ngay sau 0.55s Freeze Frame chuyển cảnh
@@ -284,8 +284,12 @@ python pipeline/verify_anchors.py srt 0:10:00 0:11:00 # Xem toàn bộ SRT/ASR t
   - Gọt bỏ các đoạn thoại phụ rườm rà ở giữa để cô đọng trong `3–6` cụm cảnh gốc liền mạch (`block_id`), tổng thời lượng **28 – 35 giây**.
   - **Tách từng câu ngắt nghỉ thành Voice mới:** Chỗ nào trong `.srt` gốc nhân vật ngắt nghỉ hoặc chuyển câu thì tách thành 1 phần tử riêng trong `INTRO_DUB` (**12–16 câu thoại ngắn**, mỗi câu **4–15 âm tiết**, dài **0.8–3.0 giây**) để app TTS đọc thành **file voice mới riêng biệt**, chèn khoảng nghỉ `post_pause_sec` (`0.20s – 0.60s`) khớp với khẩu hình và nhịp chuyển góc máy.
   - Tự động kết thúc phần mở màn bằng **0.55 giây khựng hình chuyển cảnh (Freeze Frame + Fade tối dần)** trước khi vào `BEATS`.
-- **Quy tắc `BEATS` (Phần thân Review – 112–120 beat, ~7.000–7.600 âm tiết):**
-  - **Cửa sổ thời gian** dạng `h:mm:ss-h:mm:ss` (trung vị **40–50 giây**, dao động **28–65 giây**, tuyệt đối **không vượt quá 85–90 giây**; từ Beat 3 trở đi hai beat liên tiếp **không chồng lấn quá 8–10 giây**). Nhiều cửa sổ cách nhau bằng dấu phẩy.
+- **Quy tắc `BEATS` (Phần thân Review – Tự động co giãn theo thời lượng phim gốc, trần `≤ 160` beat):**
+  - **Ngắn `< 1h30`:** `95–110` beat (`~5.800–6.800` âm tiết → `~19–22 phút` VI ở `1.10x`).
+  - **Trung bình `1h30–2h10`:** `115–128` beat (`~7.000–7.900` âm tiết → `~22–26 phút` VI ở `1.10x`).
+  - **Dài `2h10–2h40`:** `135–148` beat (`~8.200–9.100` âm tiết → `~26–29 phút` VI ở `1.10x`).
+  - **Siêu dài `> 2h40`:** `150–160` beat (`~9.100–9.800` âm tiết → `~29–32 phút` VI ở `1.10x`).
+  - **Cửa sổ thời gian** dạng `h:mm:ss-h:mm:ss` (trung vị **40–55 giây**, dao động **25–65 giây**, tuyệt đối **không vượt quá 85–90 giây**; từ Beat 3 trở đi hai beat liên tiếp **không chồng lấn quá 8–10 giây**). Nhiều cửa sổ cách nhau bằng dấu phẩy.
   - Lời bình giữ 100% **ngôi thứ ba (Người Dẫn Chuyện)**, mỗi beat dài **50–65 âm tiết** chia thành **4–5 vế ngắn** (`10–16 âm tiết/vế`) ngăn cách bởi **3–4 dấu phẩy `,`**, viết **số bằng chữ** ("ba trăm nghìn tệ", "hai năm") để TTS đọc tự nhiên.
 
 **6.3. Cấu trúc kịch bản**
@@ -296,7 +300,7 @@ python pipeline/verify_anchors.py srt 0:10:00 0:11:00 # Xem toàn bộ SRT/ASR t
 | Cầu nối vào Review | Beat 1–2 | Xoáy sâu vào sự cay nghiệt vừa diễn ra + mở vòng lặp tò mò về cơ hội đổi đời ẩn giấu (không lộ kết cục) + dẫn ngược về đầu phim | ~25–30 giây |
 | Hồi 1 | Beat 3–24 | Khởi đầu xung đột, biến cố mở màn | |
 | Hồi 2–8 | Beat 25–105 | Các nấc thang xung đột, phản kích và lật mở sự thật | |
-| Hồi cuối + Kết | Beat 106–120 | Cao trào báo ứng, đại đoàn viên và thông điệp khép lại | Tổng video ~24–27 phút |
+| Hồi cuối + Kết | ~12–15 beat cuối | Cao trào báo ứng, đại đoàn viên và thông điệp khép lại | Tổng video ~19–32 phút tùy độ dài phim gốc |
 
 ### Bước 7 – Lồng tiếng bằng Model Local `VieNeu-TTS-v3-Turbo` (Giọng `Ngọc Huyền` – Khuyên dùng) hoặc MCP `dgt-auto-tts`
 
@@ -591,7 +595,7 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
    # Sau khi shots.py xong:
    python -u pipeline/overlay_text.py
    ```
-3. **Viết `pipeline/script_beats.py`** gồm `INTRO_DUB` (~28–35 giây mở màn thoại gốc, `12–16` câu ngắn `4–15` âm tiết, không spoil kết quả) và `BEATS` (`112–120` beat Review Người Kể Chuyện, `~7.000–7.600` âm tiết, mỗi beat `50–65` âm tiết, cửa sổ thời gian trung vị `40–50s`, không vượt quá `85–90s`).
+3. **Viết `pipeline/script_beats.py`** gồm `INTRO_DUB` (~28–35 giây mở màn thoại gốc, `12–16` câu ngắn `4–15` âm tiết, không spoil kết quả) và `BEATS` (`95–160` beat co giãn theo thời lượng phim gốc theo bảng trong `AGENTS.md`, mỗi beat `50–65` âm tiết, cửa sổ thời gian trung vị `40–55s`, không vượt quá `85–90s`).
 4. Xuất `python pipeline/assemble.py make_srt` → Chạy lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` giọng **`Ngọc Huyền`** (`& "D:\final_I2V\TTS_venu\.venv\Scripts\python.exe" "d:\final_I2V\review_tool\tools\run_vieneu_tts.py" --workers 4 --threads 6`) → `python -u pipeline/assemble.py audio plan audit` (đảm bảo `slow: []`) → `python -u pipeline/assemble.py beats final` → QA (`qa_tts.py`, `qa_sheet.py`) → Xuất `output/youtube_seo.txt` → Dọn rác (`work/`, `pipeline/__pycache__/`, `input/*.mp4`, `input/*.srt`).
 
 ### 10.1. Chạy song song thêm bản Tiếng Tây Ban Nha (`--lang es`) trên cùng 1 tập
@@ -618,7 +622,7 @@ tools\ffmpeg.exe -i output\review_vi.mp4 -af volumedetect -vn -f null -         
 | `INTRO_DUB` (script_beats) | 28–35s, 3–6 khối, 12–16 câu | Mở màn lồng tiếng thoại gốc (4–15 âm tiết/câu, 0.8–3.0s/câu, không spoil kết quả) |
 | `post_pause_sec` (INTRO_DUB) | 0.20 – 0.60 | Khoảng nghỉ tự nhiên sau mỗi câu thoại ngắn ở phần 30s mở màn (giây) |
 | Chuyển cảnh sau Intro | 0.55 | Thời lượng khựng hình (Freeze Frame + Fade tối dần) trước khi vào Beat 1 (giây) |
-| `BEATS` (script_beats) | 112–120 beat, 7.000–7.600 âm tiết | Phần thân Review Người Kể Chuyện (50–65 âm tiết/beat, 4–5 vế, 3–4 dấu phẩy) |
+| `BEATS` (script_beats) | 95–160 beat (co giãn theo thời lượng phim gốc) | Phần thân Review Người Kể Chuyện (`<90p`: 95–110, `90–130p`: 115–128, `130–160p`: 135–148, `>160p`: 150–160 beat; 50–65 âm tiết/beat, 4–5 vế) |
 | Cửa sổ thời gian `spec` | Trung vị 40–50s (28–65s, ≤ 85–90s) | Độ rộng cửa sổ hình mỗi beat; từ Beat 3 trở đi chồng lấn (`overlap`) ≤ 8–10s |
 | `PAUSE` (assemble) | 0.14 | Khoảng nghỉ giữa các beat trong `BEATS` (giây) |
 | `EXPORT_SPEED` (assemble) | 1.10 | Tốc độ xuất video, âm thanh (`rubberband=tempo=1.10:pitch=1.0:formant=preserved`) và phụ đề `.srt` ở bước `final` (`1.1x`) |
@@ -773,7 +777,7 @@ Bộ code trong `pipeline/` đã được nâng cấp để **tự động nhậ
 
 Mỗi khi hoàn thành một bộ phim mới, luôn chạy qua 11 bước kiểm tra này:
 
-1. **[ ] Kiểm tra ký tự cấm, độ dài và cửa sổ thời gian trong `script_beats.py`:** Chạy lệnh kiểm tra tự động đảm bảo **0 ký tự cấm** (`:`, `;`, `0-9`, `"`, `'`, `()`, chữ Hán) trong cả `INTRO_DUB` và `BEATS`, tổng âm tiết đạt `7.000–7.600`, không có cửa sổ nào `> 85–90s` và không có `overlap > 10s` từ Beat 3 trở đi:
+1. **[ ] Kiểm tra ký tự cấm, độ dài và cửa sổ thời gian trong `script_beats.py`:** Chạy lệnh kiểm tra tự động đảm bảo **0 ký tự cấm** (`:`, `;`, `0-9`, `"`, `'`, `()`, chữ Hán) trong cả `INTRO_DUB` và `BEATS`, số beat khớp đúng bảng co giãn theo thời lượng phim gốc (`95–160` beat), không có cửa sổ nào `> 85–90s` và không có `overlap > 10s` từ Beat 3 trở đi:
    ```bash
    python -c "import sys,re; sys.path.insert(0,'pipeline'); import script_beats as sb; intro=getattr(sb,'INTRO_DUB',[]); beats=sb.BEATS; bad_i=[i+1 for i,x in enumerate(intro) if re.search(r'[:;0-9\x22\x27()\u4e00-\u9fff]', x[4])]; bad_b=[i+1 for i,(_,t) in enumerate(beats) if re.search(r'[:;0-9\x22\x27()\u4e00-\u9fff]', t)]; print('intro_lines:', len(intro), 'beats:', len(beats), 'syllables:', sum(len(t.split()) for _,t in beats), 'bad_intro:', bad_i, 'bad_beats:', bad_b)"
    ```
@@ -794,7 +798,7 @@ Mỗi khi hoàn thành một bộ phim mới, luôn chạy qua 11 bước kiểm
 Lần tới khi có một bộ phim mới, bạn chỉ cần bỏ file `.mp4` và `.srt` vào thư mục `input/`, sau đó nhắn ngắn gọn cho AI (bởi file `AGENTS.md` đã tự động nạp toàn bộ quy tắc):
 
 > **Prompt mẫu:**
-> *"Xử lý tập mới trong `input/` giúp tôi nhé (không cần che mờ sub). Hãy tuân thủ đầy đủ quy trình trong `AGENTS.md` và `README.md`: làm 30s mở màn thoại gốc `INTRO_DUB` cay nghiệt/kịch tính (tách từng câu ngắn có ngắt nghỉ tự nhiên, tuyệt đối không spoil kết quả cuối phim) + `0.55s` chuyển cảnh + `112–120` beat Review Người Kể Chuyện (`~7.000–7.600` âm tiết), lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` giọng `Ngọc Huyền` (`tools/run_vieneu_tts.py`), kiểm tra QA (`slow: []`, `qa_tts.py`, `qa_sheet.py`), xuất bộ SEO YouTube và dọn rác sau khi hoàn tất."*
+> *"Xử lý tập mới trong `input/` giúp tôi nhé (không cần che mờ sub). Hãy tuân thủ đầy đủ quy trình trong `AGENTS.md` và `README.md`: làm 30s mở màn thoại gốc `INTRO_DUB` cay nghiệt/kịch tính (tách từng câu ngắn có ngắt nghỉ tự nhiên, tuyệt đối không spoil kết quả cuối phim) + `0.55s` chuyển cảnh + số beat Review Người Kể Chuyện co giãn phù hợp theo thời lượng phim gốc (`95–160` beat theo bảng trong `AGENTS.md`), lồng tiếng bằng model local `VieNeu-TTS-v3-Turbo` giọng `Ngọc Huyền` (`tools/run_vieneu_tts.py`), kiểm tra QA (`slow: []`, `qa_tts.py`, `qa_sheet.py`), xuất bộ SEO YouTube và dọn rác sau khi hoàn tất."*
 
 ---
 
@@ -806,7 +810,7 @@ Lần tới khi có một bộ phim mới, bạn chỉ cần bỏ file `.mp4` v�
 | Whisper khoảng trống SRT > 40s (`asr.py`) | ~0–2 phút | ~2–3,5 phút | Chạy **song song** cùng `shots.py` & `contact_sheets.py` |
 | Tách cú máy đa luồng 8 nhân (`shots.py`) | ~2–3 phút | ~4–6 phút | `ProcessPoolExecutor(8)` |
 | Ảnh tổng quan + quét chữ overlay | ~2–3 phút | ~3–5 phút | Tự động co giãn bước chụp gói gọn ~22 tấm ảnh |
-| Viết kịch bản `INTRO_DUB` + `BEATS` (AI) | ~8–10 phút | ~10–12 phút | 12–16 câu Intro + 112–120 beat Review (~7.000–7.600 âm tiết) |
+| Viết kịch bản `INTRO_DUB` + `BEATS` (AI) | ~8–10 phút | ~10–14 phút | 12–16 câu Intro + 95–160 beat Review co giãn theo thời lượng phim gốc |
 | Lồng tiếng `M + K` câu qua Model Local `VieNeu-TTS` (`Ngọc Huyền`) | ~4,5–5,5 phút | ~4,5–5,5 phút | Chạy đa luồng 4 tiến trình ONNX offline, không phụ thuộc mạng |
 | Render Intro + các beat + bản cuối (~25 phút) | ~3–4 phút | ~3,5–4,5 phút | Sửa lẻ chỉ mất ~15–30 giây nhờ cache `.sig` |
 | **Tổng (chạy song song tiền xử lý)** | **~20–25 phút** | **~25–30 phút** | Khuyên dùng |
